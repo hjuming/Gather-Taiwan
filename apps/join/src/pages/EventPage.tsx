@@ -160,8 +160,8 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
    * Runs an action, then reads the roster back whatever happened, because a
    * request that failed on the way back may still have gone through.
    * Resolves to "done" or "refused" when the server answered, "unknown"
-   * when it did not. `settles`: the caller works out an unknown outcome
-   * from the roster itself, so no message is shown for it here.
+   * when it did not. `settles`: the caller reports an unknown outcome
+   * itself, so no message is shown for it here.
    */
   async function act(
     failureMessage: string,

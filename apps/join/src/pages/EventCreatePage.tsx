@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import LoadError from "../components/LoadError";
-import { createEvent, getHostIdentities, HostChoiceNeeded, ownEventExists } from "../lib/api";
+import { createEvent, findOwnEvent, getHostIdentities, HostChoiceNeeded, OutcomeUnknown } from "../lib/api";
 import { Notice, useAction, useLoad } from "../lib/async";
 import { addDays, defaultEventDate, taipeiToIso } from "../lib/format";
 import { createEventSlug } from "../lib/slug";
@@ -12,6 +12,8 @@ const TIMES = Array.from({ length: 96 }, (_, index) => {
   const minute = String((index % 4) * 15).padStart(2, "0");
   return `${hour}:${minute}`;
 });
+
+const UNSURE = "不確定有沒有建立成功，請再按一次確認。";
 
 function wholeNumber(value: string): number | null {
   return /^\d+$/.test(value) ? Number(value) : null;
@@ -43,6 +45,9 @@ export default function EventCreatePage() {
   // The last try that did not end in a gathering. Its slug is kept so the
   // same form sent again cannot create a second gathering.
   const attempt = useRef<{ sent: string; slug: string } | null>(null);
+  // An earlier try turned out to have made a gathering, and the form has
+  // been changed since: shown as it is, never swapped in for the new form.
+  const [made, setMade] = useState<{ slug: string; listed: boolean } | null>(null);
 
   if (!session) return null;
 
@@ -66,10 +71,16 @@ export default function EventCreatePage() {
     const sent = JSON.stringify([input, hostId]);
 
     void run("建立失敗，請再試一次。", async () => {
+      setMade(null);
       const earlier = attempt.current;
       // An earlier try may have gone through without us hearing back.
-      if (earlier && (await ownEventExists(earlier.slug))) {
-        navigate(`/e/${earlier.slug}`);
+      const existing = earlier ? await findOwnEvent(earlier.slug).catch(() => { throw new Notice(UNSURE); }) : null;
+      if (earlier && existing) {
+        // Exactly what is on the form: that is the gathering asked for.
+        if (earlier.sent === sent) navigate(`/e/${earlier.slug}`);
+        // Otherwise it holds the earlier contents. Nothing is rewritten and
+        // no second gathering is made; the form stays for the host to keep.
+        else setMade({ slug: earlier.slug, listed: existing.listed });
         return;
       }
       const slug = earlier?.sent === sent ? earlier.slug : createEventSlug(title, date, 95);
@@ -80,6 +91,7 @@ export default function EventCreatePage() {
         // An identity may exist now that did not when the page loaded.
         void reloadHosts();
         if (error instanceof HostChoiceNeeded) throw new Notice("請選擇主辦身分。");
+        if (error instanceof OutcomeUnknown) throw new Notice(UNSURE);
         throw error;
       }
       navigate(`/e/${slug}`);
@@ -172,6 +184,12 @@ export default function EventCreatePage() {
       </label>
 
       {error && <p className="error" role="alert">{error}</p>}
+      {made && (
+        <p className="error" role="alert">
+          這場聚會先前已經建立（{made.listed ? "公開在聚場地圖" : "未公開"}），這次的修改沒有套用。
+          <Link className="link" to={`/e/${made.slug}`}>前往聚會</Link>
+        </p>
+      )}
       {hosts.status === "error" && <LoadError retry={reloadHosts} />}
       <button type="submit" className="btn" disabled={pending || hosts.status !== "ready"}>建立聚會</button>
     </form>

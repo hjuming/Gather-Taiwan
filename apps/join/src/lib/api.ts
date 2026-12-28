@@ -215,20 +215,23 @@ export interface NewEvent {
 /** The caller has several identities and has not said which one hosts. */
 export class HostChoiceNeeded extends Error {}
 
-/** Whether the caller already created a gathering with this slug. */
-export async function ownEventExists(slug: string): Promise<boolean> {
+/** Nobody answered, and looking the gathering up failed too: it may or may not exist. */
+export class OutcomeUnknown extends Error {}
+
+/** The gathering the caller created under this slug, if there is one. */
+export async function findOwnEvent(slug: string): Promise<{ listed: boolean } | null> {
   const user = await currentUser();
-  if (!user) return false;
-  const { data, error } = await supabase.from("events").select("id").eq("slug", slug).eq("created_by_user_id", user.id).maybeSingle();
+  if (!user) return null;
+  const { data, error } = await supabase.from("events").select("visibility").eq("slug", slug).eq("created_by_user_id", user.id).maybeSingle();
   if (error) throw error;
-  return data !== null;
+  return data ? { listed: (data as { visibility: string }).visibility === "public" } : null;
 }
 
 /**
  * `hostId` is one of getHostIdentities(); null means the page knew of none.
  * Safe to call again with the same slug after a failure: an identity made
  * by an earlier try is reused, and a gathering that was in fact created
- * counts as success.
+ * counts as success. Throws OutcomeUnknown when it cannot tell.
  */
 export async function createEvent(input: NewEvent, slug: string, hostId: string | null): Promise<string> {
   const user = await currentUser();
@@ -262,8 +265,15 @@ export async function createEvent(input: NewEvent, slug: string, hostId: string 
   });
   if (error) {
     // No answer, or "that slug is taken": our own earlier try may have landed.
-    const settled = wasRefused(error) && (error as { code?: string }).code !== "23505";
-    if (settled || !(await ownEventExists(slug))) throw error;
+    if (wasRefused(error) && (error as { code?: string }).code !== "23505") throw error;
+    let made: Awaited<ReturnType<typeof findOwnEvent>>;
+    try {
+      made = await findOwnEvent(slug);
+    } catch (lookupError) {
+      console.error(error, lookupError);
+      throw new OutcomeUnknown();
+    }
+    if (!made) throw error;
   }
   return slug;
 }

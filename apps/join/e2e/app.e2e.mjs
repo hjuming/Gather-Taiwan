@@ -21,6 +21,9 @@ after(async () => {
   server?.close();
 });
 
+/** A time `days` from now, so listed gatherings never age out of the list. */
+const inDays = (days, hours = 0) => new Date(Date.now() + (days * 24 + hours) * 3600000).toISOString();
+
 /**
  * `publicEvents` replaces the worker's /app/api/public-events reply: a
  * function returning { status, body } or the string "abort".
@@ -502,7 +505,7 @@ test("P1-04 the public list tells 'none' from 'could not load', and can retry", 
   await page.getByRole("alert").waitFor();
   assert.equal(await page.getByRole("heading", { name: "正在相招" }).isVisible(), true);
   // An unknown count is not shown as a number.
-  reply = () => ({ body: [{ slug: "a", title: "港邊晚餐", starts_at: "2027-01-05T10:30:00.000Z", ends_at: "2027-01-05T13:30:00.000Z", location_name: "正濱漁港", capacity: 8, going: null }] });
+  reply = () => ({ body: [{ slug: "a", title: "港邊晚餐", starts_at: inDays(8, 0), ends_at: inDays(8, 3), location_name: "正濱漁港", capacity: 8, going: null }] });
   await page.getByRole("button", { name: "重試" }).click();
   const row = page.getByRole("link", { name: /港邊晚餐/ });
   await row.waitFor();
@@ -627,28 +630,31 @@ for (const width of BOTH) {
     await second.close();
   });
 
-  test(`R2-B a guest whose add reply is lost is on the list once (${width}px)`, async () => {
+  test(`R2-B a guest add the server never answered is left for the host to check (${width}px)`, async () => {
     const state = createBackend();
     const named = (name) => state.registrations.filter((row) => row.manual_display_name === name && row.status === "confirmed");
+    const unsure = "不確定有沒有加入，請先核對名單。";
     state.faults.push({ on: "rpc/organizer_add_manual_participant", times: 1, kind: "lost" });
     const { page, close } = await open("/app/e/event-rechao", { state, viewport });
     await page.getByLabel("姓名").fill("新朋友");
     await page.getByLabel("聯絡方式（選填）").fill("0900");
     await page.getByRole("button", { name: "加入" }).click();
+    // It landed: the list shows it, the page says it cannot vouch for it,
+    // and what was typed stays for the host to compare.
     await page.getByRole("listitem").filter({ hasText: "新朋友" }).waitFor();
-    // The add is known to have landed, so the form is clear and silent.
-    await page.waitForFunction(() => document.querySelector('[aria-label="姓名"]').value === "");
-    assert.equal(await page.getByRole("alert").count(), 0);
+    await page.getByText(unsure).waitFor();
+    assert.equal(await page.getByLabel("姓名").inputValue(), "新朋友");
+    assert.equal(await page.getByLabel("聯絡方式（選填）").inputValue(), "0900");
     assert.equal(named("新朋友").length, 1);
 
-    // Adding a second person with the same name on purpose still works.
-    await page.getByLabel("姓名").fill("新朋友");
+    // Sending again is the host's decision, e.g. a second person of that name.
     await page.getByRole("button", { name: "加入" }).click();
-    await page.waitForFunction(() => document.querySelectorAll("li").length > 0 && [...document.querySelectorAll("li")].filter((li) => li.textContent.includes("新朋友")).length === 2);
+    await page.waitForFunction(() => [...document.querySelectorAll("li")].filter((li) => li.textContent.includes("新朋友")).length === 2);
+    await page.waitForFunction(() => document.querySelector('[aria-label="姓名"]').value === "");
+    assert.equal(await page.getByText(unsure).count(), 0);
     assert.equal(named("新朋友").length, 2);
 
-    // Lost reply and a failed read-back: nothing can be sent again until
-    // the list is read, and reading it settles the add.
+    // No answer and no list: nothing can be sent until the list is read.
     state.faults.push({ on: "rpc/organizer_add_manual_participant", times: 1, kind: "lost" }, { on: "GET /rest/v1/registrations", times: 99, kind: "status" });
     await page.getByLabel("姓名").fill("晚到的人");
     await page.getByRole("button", { name: "加入" }).click();
@@ -657,16 +663,105 @@ for (const width of BOTH) {
     state.faults.length = 0;
     await page.getByRole("button", { name: "重試" }).click();
     await page.getByRole("listitem").filter({ hasText: "晚到的人" }).waitFor();
-    await page.waitForFunction(() => document.querySelector('[aria-label="姓名"]').value === "");
+    await page.getByText(unsure).waitFor();
+    assert.equal(await page.getByLabel("姓名").inputValue(), "晚到的人");
     assert.equal(named("晚到的人").length, 1);
 
-    // Never reached the server: said so, and what was typed stays.
+    // Never reached the server: the page cannot tell this from the above,
+    // so it says the same and keeps the input.
     state.faults.push({ on: "rpc/organizer_add_manual_participant", times: 1, kind: "abort" });
     await page.getByLabel("姓名").fill("沒送出的人");
     await page.getByRole("button", { name: "加入" }).click();
-    await page.getByText("沒有送出，請再試一次。").waitFor();
+    await page.getByText(unsure).waitFor();
     assert.equal(await page.getByLabel("姓名").inputValue(), "沒送出的人");
     assert.equal(named("沒送出的人").length, 0);
+    await close();
+  });
+
+  test(`R3-A a gathering made by an unanswered try is shown, not silently swapped for the edited form (${width}px)`, async () => {
+    const state = createBackend();
+    state.faults.push({ on: "POST /rest/v1/events", times: 1, kind: "lost" }, { on: "GET /rest/v1/events", times: 99, kind: "status" });
+    const { page, close } = await open("/app/events/new", { state, viewport });
+    await page.getByLabel("名稱").fill("結果不明的聚會");
+    await page.getByLabel("地點", { exact: true }).fill("原地點");
+    await page.getByLabel("公開在聚場地圖").check();
+    await page.getByRole("button", { name: "建立聚會" }).click();
+    // Not known to have failed, so it must not say so.
+    await page.getByRole("alert").waitFor();
+    const first = await page.getByRole("alert").textContent();
+    assert.doesNotMatch(first, /建立失敗/);
+    assert.match(first, /不確定/);
+
+    state.faults.length = 0;
+    await page.getByLabel("地點", { exact: true }).fill("新地點");
+    await page.getByLabel("公開在聚場地圖").uncheck();
+    await page.getByRole("button", { name: "建立聚會" }).click();
+    // Stays on the form, says what exists and that the edits were not applied.
+    const notice = page.getByRole("alert").filter({ hasText: "已經建立" });
+    await notice.waitFor();
+    assert.match(await notice.textContent(), /公開在聚場地圖/);
+    assert.match(await notice.textContent(), /沒有套用/);
+    assert.match(page.url(), /\/app\/events\/new$/);
+    assert.equal(await page.getByLabel("地點", { exact: true }).inputValue(), "新地點");
+    assert.equal(await page.getByLabel("公開在聚場地圖").isChecked(), false);
+    const made = state.events.filter((event) => event.title === "結果不明的聚會");
+    assert.equal(made.length, 1);
+    assert.deepEqual([made[0].visibility, made[0].location_name], ["public", "原地點"]);
+
+    // Asking again changes nothing; the link goes to what was made.
+    await page.getByRole("button", { name: "建立聚會" }).click();
+    await notice.waitFor();
+    assert.equal(state.events.filter((event) => event.title === "結果不明的聚會").length, 1);
+    await notice.getByRole("link").click();
+    await page.getByRole("heading", { name: "結果不明的聚會" }).waitFor();
+    await close();
+
+    // An unlisted original is described as such.
+    const quiet = createBackend();
+    quiet.faults.push({ on: "POST /rest/v1/events", times: 1, kind: "lost" }, { on: "GET /rest/v1/events", times: 99, kind: "status" });
+    const other = await open("/app/events/new", { state: quiet, viewport });
+    await other.page.getByLabel("名稱").fill("沒公開的聚會");
+    await other.page.getByLabel("地點", { exact: true }).fill("原地點");
+    await other.page.getByRole("button", { name: "建立聚會" }).click();
+    await other.page.getByRole("alert").waitFor();
+    quiet.faults.length = 0;
+    await other.page.getByLabel("公開在聚場地圖").check();
+    await other.page.getByRole("button", { name: "建立聚會" }).click();
+    await other.page.getByRole("alert").filter({ hasText: "已經建立（未公開）" }).waitFor();
+    assert.equal(quiet.events.find((event) => event.title === "沒公開的聚會").visibility, "unlisted");
+    await other.close();
+  });
+
+  test(`R3-B another page's same-named guest is not taken for this page's failed add (${width}px)`, async () => {
+    const state = createBackend();
+    const named = (name) => state.registrations.filter((row) => row.manual_display_name === name && row.status === "confirmed");
+    const { page, close } = await open("/app/e/event-rechao", { state, viewport });
+    await page.getByLabel("姓名").fill("陳小華");
+    // Meanwhile another page adds a different person of the same name.
+    state.registrations.push(makeRegistration(state.events[0], { manual_display_name: "陳小華", added_by_user_id: HOST.id }));
+    state.faults.push({ on: "rpc/organizer_add_manual_participant", times: 1, kind: "abort" });
+    await page.getByRole("button", { name: "加入" }).click();
+    await page.getByText("不確定有沒有加入，請先核對名單。").waitFor();
+    assert.equal(await page.getByLabel("姓名").inputValue(), "陳小華", "the name stays for the host to check");
+    assert.equal(named("陳小華").length, 1);
+    await close();
+  });
+
+  test(`R3-B what is typed while the list reloads after an add is kept (${width}px)`, async () => {
+    const state = createBackend();
+    const { page, close } = await open("/app/e/event-rechao", { state, viewport });
+    await page.getByLabel("姓名").fill("第一位");
+    await page.getByLabel("聯絡方式（選填）").fill("0911");
+    state.faults.push({ on: "GET /rest/v1/registrations", times: 1, kind: "slow", ms: 1700 });
+    await page.getByRole("button", { name: "加入" }).click();
+    await page.waitForTimeout(400);
+    await page.getByLabel("姓名").fill("下一位");
+    await page.getByLabel("聯絡方式（選填）").fill("0922");
+    await page.getByRole("listitem").filter({ hasText: "第一位" }).waitFor();
+    await page.getByRole("button", { name: "加入" }).and(page.locator(":enabled")).waitFor();
+    assert.equal(await page.getByLabel("姓名").inputValue(), "下一位");
+    assert.equal(await page.getByLabel("聯絡方式（選填）").inputValue(), "0922");
+    assert.equal(state.registrations.filter((row) => row.manual_display_name === "第一位").length, 1);
     await close();
   });
 
@@ -856,7 +951,7 @@ test("P2-04 long titles never widen the page", async () => {
       const listed = await open("/", {
         user: null,
         viewport,
-        publicEvents: () => ({ body: [{ slug: "long", title, starts_at: "2027-01-05T10:30:00.000Z", ends_at: "2027-01-05T13:30:00.000Z", location_name: title, capacity: 8, going: 3 }] }),
+        publicEvents: () => ({ body: [{ slug: "long", title, starts_at: inDays(8, 0), ends_at: inDays(8, 3), location_name: title, capacity: 8, going: 3 }] }),
       });
       await listed.page.getByRole("link", { name: /3 \/ 8 人/ }).waitFor();
       assert.ok((await overflow(listed.page)) <= 0, `static list, ${width}px, ${title.slice(0, 12)}`);

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { hostAddGuest, hostConfirm, hostDecline, hostRemove } from "../lib/api";
 import type { RegistrationRow, RegistrationStatus } from "../lib/types";
 
@@ -24,49 +24,30 @@ export default function Roster({
   act: (
     failureMessage: string,
     action: () => Promise<unknown>,
+    /** `settles`: this caller reports an unanswered action itself. */
     options?: { settles?: boolean },
   ) => Promise<"done" | "refused" | "unknown">;
 }) {
   const [name, setName] = useState("");
   const [contact, setContact] = useState("");
-  // An add the server never answered: what was sent, and which rows existed.
-  const [unsettled, setUnsettled] = useState<{ name: string; contact: string; before: string[] } | null>(null);
-  const [notSent, setNotSent] = useState(false);
+  // The last add got no answer. Whether it went through cannot be worked
+  // out from the list: another page may have added someone with the same
+  // name. So the input stays and the host checks the list.
+  const [unsure, setUnsure] = useState(false);
   // Nothing may be sent from a list that might be out of date.
   const pending = acting || !current;
 
-  useEffect(() => {
-    // Settle an unanswered add from the list itself, once it is current: a
-    // row that was not there before and carries what was sent is that add.
-    // Matching on new rows only is what lets two people share a name.
-    if (!unsettled || !current) return;
-    const landed = rows.some(
-      (row) =>
-        !unsettled.before.includes(row.id) &&
-        row.user_id === null &&
-        row.manual_display_name === unsettled.name &&
-        (row.manual_contact ?? "") === unsettled.contact,
-    );
-    if (landed) {
-      setName((typed) => (typed.trim() === unsettled.name ? "" : typed));
-      setContact((typed) => (typed.trim() === unsettled.contact ? "" : typed));
-    } else {
-      setNotSent(true);
-    }
-    setUnsettled(null);
-  }, [unsettled, current, rows]);
-
   function handleAdd(event: FormEvent) {
     event.preventDefault();
-    const sent = { name: name.trim(), contact: contact.trim(), before: rows.map((row) => row.id) };
-    setNotSent(false);
-    void act("加入失敗，請再試一次。", () => hostAddGuest(eventId, sent.name, sent.contact), { settles: true }).then((outcome) => {
-      // Keep what was typed unless the guest is known to be on the list.
+    const typed = { name, contact };
+    setUnsure(false);
+    void act("加入失敗，請再試一次。", () => hostAddGuest(eventId, name.trim(), contact.trim()), { settles: true }).then((outcome) => {
       if (outcome === "done") {
-        setName("");
-        setContact("");
+        // Clear only what was sent: the next guest may already be typed in.
+        setName((now) => (now === typed.name ? "" : now));
+        setContact((now) => (now === typed.contact ? "" : now));
       } else if (outcome === "unknown") {
-        setUnsettled(sent);
+        setUnsure(true);
       }
     });
   }
@@ -92,9 +73,9 @@ export default function Roster({
           value={contact}
           onChange={(e) => setContact(e.target.value)}
         />
-        <button type="submit" className="btn btn--quiet" disabled={pending || unsettled !== null}>加入</button>
+        <button type="submit" className="btn btn--quiet" disabled={pending}>加入</button>
       </form>
-      {notSent && <p className="error" role="alert">沒有送出，請再試一次。</p>}
+      {unsure && current && <p className="error" role="alert">不確定有沒有加入，請先核對名單。</p>}
       <ul className="list">
         {rows.map((row) => {
           const rowName = row.manual_display_name ?? row.display_name_snapshot ?? "未具名";

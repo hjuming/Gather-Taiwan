@@ -33,7 +33,8 @@ feed，兩者都需要正式環境的 secrets）。開 `http://localhost:5173/ap
 不需要 Supabase 也能驗證 migration：在任一 PostgreSQL 16 上依序套用
 `scripts/local-postgres-shim.sql`、`supabase/migrations/*.sql`，再跑
 `psql -f scripts/verify-event-headcounts.sql`、`psql -f scripts/verify-review-fixes.sql`、
-`psql -f scripts/verify-answers-and-offers.sql` 與 `bash scripts/verify-seat-race.sh`（皆自我斷言，失敗即非零結束）。CI 的
+`psql -f scripts/verify-answers-and-offers.sql`、`psql -f scripts/verify-answer-edge-cases.sql`
+與 `bash scripts/verify-seat-race.sh`（皆自我斷言，失敗即非零結束）。CI 的
 `database` job 就是這樣跑。
 
 ## 2026-12-28 新版介面與出席人數
@@ -114,6 +115,23 @@ migration 或 concurrency PASS。
 實測（模擬後端，390 寬）：聚會頁在讀取期間主要區塊是空的。讀取延遲 5 秒時空白約
 5.1 秒；持續 503 且沒有 `Retry-After` 時，supabase-js 重試 3 次（共 4 個請求），約
 7.1 秒後才出現「讀取失敗。重試」。是否加載入中畫面尚未決定。
+
+## 2026-12-28 PR #5 第三輪審查退修
+
+再新增一份 migration，**未套用到雲端**，接在 `20261228060000` 之後：
+
+- `20261228070000_register_for_event_options_and_blank.sql`：選擇題的答案必須確實是
+  題目的選項之一；選項是 NULL、空、不是陣列或不是字串時一律拒絕（先前比較結果為
+  NULL 而被放行）。「空白」改為與表單 `trim()` 完全相同的字元集（含 U+FEFF）。
+
+前端對應行為：
+
+- 建立聚會：送出與回查都沒有回覆時，顯示「不確定有沒有建立成功」，不說建立失敗。
+  之後若查到上一次其實已建立：表單沒改就前往那場聚會；表單改過就留在原頁，說明
+  那場聚會的實際公開狀態與「這次的修改沒有套用」，不改寫、不另建。
+- 主辦加人：伺服器沒有回覆時不再以姓名或聯絡方式比對名單（另一個分頁可能加了同名
+  的人），一律保留輸入並提示「不確定有沒有加入，請先核對名單」，是否重送由主辦決定。
+  加入成功後只清掉送出的那份內容，等待期間輸入的下一位會保留。
 
 ## 2026-08-05 已更新項目
 
