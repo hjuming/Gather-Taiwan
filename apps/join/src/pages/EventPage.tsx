@@ -139,9 +139,11 @@ export default function EventPage() {
     }
   }, [slug, session]);
 
+  // Reading before the session is known would read twice, once signed out
+  // and once signed in, and the slower answer would win.
   useEffect(() => {
-    load();
-  }, [load]);
+    if (!sessionLoading) load();
+  }, [load, sessionLoading]);
 
   // Once a registration has been seen the question is settled, also for
   // the form that comes back after cancelling it.
