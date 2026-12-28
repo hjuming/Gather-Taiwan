@@ -30,26 +30,36 @@ export default function Roster({
 }) {
   const [name, setName] = useState("");
   const [contact, setContact] = useState("");
-  // The last add got no answer. Whether it went through cannot be worked
+  // An add that got no answer. Whether it went through cannot be worked
   // out from the list: another page may have added someone with the same
-  // name. So the input stays and the host checks the list.
-  const [unsure, setUnsure] = useState(false);
+  // name. So the host looks and says which it is, and until then nothing
+  // can be added: sending the same thing again unasked would make a second
+  // guest whenever the first did go through.
+  const [unsettled, setUnsettled] = useState<{ name: string; contact: string } | null>(null);
   // Nothing may be sent from a list that might be out of date.
   const pending = acting || !current;
 
-  function handleAdd(event: FormEvent) {
-    event.preventDefault();
-    const typed = { name, contact };
-    setUnsure(false);
-    void act("加入失敗，請再試一次。", () => hostAddGuest(eventId, name.trim(), contact.trim()), { settles: true }).then((outcome) => {
-      if (outcome === "done") {
-        // Clear only what was sent: the next guest may already be typed in.
-        setName((now) => (now === typed.name ? "" : now));
-        setContact((now) => (now === typed.contact ? "" : now));
-      } else if (outcome === "unknown") {
-        setUnsure(true);
+  /** Clears the draft only if it is still what was sent: the next guest may already be typed in. */
+  function clearDraft(sent: { name: string; contact: string }) {
+    setName((now) => (now === sent.name ? "" : now));
+    setContact((now) => (now === sent.contact ? "" : now));
+  }
+
+  function send(sent: { name: string; contact: string }) {
+    void act("加入失敗，請再試一次。", () => hostAddGuest(eventId, sent.name.trim(), sent.contact.trim()), { settles: true }).then((outcome) => {
+      if (outcome === "unknown") {
+        setUnsettled(sent);
+      } else {
+        setUnsettled(null);
+        if (outcome === "done") clearDraft(sent);
       }
     });
+  }
+
+  function handleAdd(event: FormEvent) {
+    event.preventDefault();
+    if (pending || unsettled) return;
+    send({ name, contact });
   }
 
   return (
@@ -73,9 +83,27 @@ export default function Roster({
           value={contact}
           onChange={(e) => setContact(e.target.value)}
         />
-        <button type="submit" className="btn btn--quiet" disabled={pending}>加入</button>
+        <button type="submit" className="btn btn--quiet" disabled={pending || unsettled !== null}>加入</button>
       </form>
-      {unsure && current && <p className="error" role="alert">不確定有沒有加入，請先核對名單。</p>}
+      {unsettled && current && (
+        <p className="error" role="alert">
+          不確定「{unsettled.name.trim()}」有沒有加入，請核對名單。
+          <button
+            type="button"
+            className="link"
+            disabled={pending}
+            onClick={() => {
+              clearDraft(unsettled);
+              setUnsettled(null);
+            }}
+          >
+            已在名單上
+          </button>
+          <button type="button" className="link" disabled={pending} onClick={() => send(unsettled)}>
+            不在名單上，再加一次
+          </button>
+        </p>
+      )}
       <ul className="list">
         {rows.map((row) => {
           const rowName = row.manual_display_name ?? row.display_name_snapshot ?? "未具名";

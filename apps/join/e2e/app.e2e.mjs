@@ -391,9 +391,13 @@ test("P1-03 the host's typed guest stays when adding fails", async () => {
   await page.getByRole("button", { name: "加入" }).click();
   await page.getByRole("alert").waitFor();
   assert.equal(await page.getByLabel("姓名").inputValue(), "新朋友");
-  await page.getByRole("button", { name: "加入" }).click();
+  // The outcome is unknown, so the ordinary button is closed; the host
+  // confirms the name is missing, and that sends it again.
+  assert.equal(await page.getByRole("button", { name: "加入", exact: true }).isDisabled(), true);
+  await page.getByRole("button", { name: "不在名單上，再加一次" }).click();
   await page.getByRole("listitem").filter({ hasText: "新朋友" }).waitFor();
-  assert.equal(await page.getByLabel("姓名").inputValue(), "");
+  await page.waitForFunction(() => document.querySelector('[aria-label="姓名"]').value === "");
+  assert.equal(state.registrations.filter((row) => row.manual_display_name === "新朋友").length, 1);
   await close();
 });
 
@@ -630,51 +634,80 @@ for (const width of BOTH) {
     await second.close();
   });
 
-  test(`R2-B a guest add the server never answered is left for the host to check (${width}px)`, async () => {
+  test(`R2-B a guest add the server never answered must be checked before anything is added again (${width}px)`, async () => {
     const state = createBackend();
     const named = (name) => state.registrations.filter((row) => row.manual_display_name === name && row.status === "confirmed");
-    const unsure = "不確定有沒有加入，請先核對名單。";
+    const adds = () => state.requests.filter((request) => request.includes("organizer_add_manual_participant")).length;
+    const add = page => page.getByRole("button", { name: "加入", exact: true });
+    const onList = (page) => page.getByRole("button", { name: "已在名單上" });
+    const addAgain = (page) => page.getByRole("button", { name: "不在名單上，再加一次" });
     state.faults.push({ on: "rpc/organizer_add_manual_participant", times: 1, kind: "lost" });
     const { page, close } = await open("/app/e/event-rechao", { state, viewport });
     await page.getByLabel("姓名").fill("新朋友");
     await page.getByLabel("聯絡方式（選填）").fill("0900");
-    await page.getByRole("button", { name: "加入" }).click();
-    // It landed: the list shows it, the page says it cannot vouch for it,
-    // and what was typed stays for the host to compare.
+    await add(page).click();
+    // It landed, but the page was not told. It asks, and until answered the
+    // ordinary button cannot send anything.
     await page.getByRole("listitem").filter({ hasText: "新朋友" }).waitFor();
-    await page.getByText(unsure).waitFor();
+    await page.getByText("不確定「新朋友」有沒有加入，請核對名單。").waitFor();
+    assert.equal(await add(page).isDisabled(), true, "the ordinary add is closed while unsettled");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true, "the question fits the width");
     assert.equal(await page.getByLabel("姓名").inputValue(), "新朋友");
-    assert.equal(await page.getByLabel("聯絡方式（選填）").inputValue(), "0900");
+    const sentSoFar = adds();
+    await add(page).click({ force: true }).catch(() => {});
+    await page.locator("form").first().press("Enter").catch(() => {});
+    await page.getByLabel("姓名").press("Enter");
+    await page.waitForTimeout(300);
+    assert.equal(adds(), sentSoFar, "pressing add or Enter sends nothing");
     assert.equal(named("新朋友").length, 1);
 
-    // Sending again is the host's decision, e.g. a second person of that name.
-    await page.getByRole("button", { name: "加入" }).click();
-    await page.waitForFunction(() => [...document.querySelectorAll("li")].filter((li) => li.textContent.includes("新朋友")).length === 2);
+    // The host sees the name on the list: that ends it, with nothing sent.
+    await onList(page).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="姓名"]').value === "");
-    assert.equal(await page.getByText(unsure).count(), 0);
-    assert.equal(named("新朋友").length, 2);
+    assert.equal(await page.getByText(/不確定/).count(), 0);
+    assert.equal(adds(), sentSoFar);
+    assert.equal(named("新朋友").length, 1);
 
-    // No answer and no list: nothing can be sent until the list is read.
+    // A second person of that name is a new action, typed and sent as such.
+    await page.getByLabel("姓名").fill("新朋友");
+    await add(page).click();
+    await page.waitForFunction(() => [...document.querySelectorAll("li")].filter((li) => li.textContent.includes("新朋友")).length === 2);
+    assert.equal(named("新朋友").length, 2);
+    assert.equal(await page.getByText(/不確定/).count(), 0);
+
+    // No answer and no list: only re-reading is possible.
     state.faults.push({ on: "rpc/organizer_add_manual_participant", times: 1, kind: "lost" }, { on: "GET /rest/v1/registrations", times: 99, kind: "status" });
     await page.getByLabel("姓名").fill("晚到的人");
-    await page.getByRole("button", { name: "加入" }).click();
+    await add(page).click();
     await page.getByText("讀不到最新狀態。").waitFor();
-    assert.equal(await page.getByRole("button", { name: "加入" }).isDisabled(), true);
+    assert.equal(await add(page).isDisabled(), true);
+    assert.equal(await onList(page).count(), 0, "nothing to answer until the list is read");
+    assert.equal(await addAgain(page).count(), 0);
     state.faults.length = 0;
     await page.getByRole("button", { name: "重試" }).click();
     await page.getByRole("listitem").filter({ hasText: "晚到的人" }).waitFor();
-    await page.getByText(unsure).waitFor();
-    assert.equal(await page.getByLabel("姓名").inputValue(), "晚到的人");
+    await page.getByText("不確定「晚到的人」有沒有加入，請核對名單。").waitFor();
+    assert.equal(await add(page).isDisabled(), true);
+    await onList(page).click();
+    await page.waitForFunction(() => document.querySelector('[aria-label="姓名"]').value === "");
     assert.equal(named("晚到的人").length, 1);
 
-    // Never reached the server: the page cannot tell this from the above,
-    // so it says the same and keeps the input.
+    // Never reached the server. The host sees the name is missing and says
+    // so; that, and only that, sends it again.
     state.faults.push({ on: "rpc/organizer_add_manual_participant", times: 1, kind: "abort" });
     await page.getByLabel("姓名").fill("沒送出的人");
-    await page.getByRole("button", { name: "加入" }).click();
-    await page.getByText(unsure).waitFor();
-    assert.equal(await page.getByLabel("姓名").inputValue(), "沒送出的人");
+    await add(page).click();
+    await page.getByText("不確定「沒送出的人」有沒有加入，請核對名單。").waitFor();
     assert.equal(named("沒送出的人").length, 0);
+    // The next guest can be drafted meanwhile; it is not what gets sent.
+    await page.getByLabel("姓名").fill("下一位草稿");
+    await addAgain(page).click();
+    await page.getByRole("listitem").filter({ hasText: "沒送出的人" }).waitFor();
+    await page.waitForFunction(() => !document.body.innerText.includes("不確定"));
+    assert.equal(named("沒送出的人").length, 1);
+    assert.equal(named("下一位草稿").length, 0);
+    assert.equal(await page.getByLabel("姓名").inputValue(), "下一位草稿");
+    assert.equal(await add(page).isDisabled(), false);
     await close();
   });
 
@@ -741,9 +774,14 @@ for (const width of BOTH) {
     state.registrations.push(makeRegistration(state.events[0], { manual_display_name: "陳小華", added_by_user_id: HOST.id }));
     state.faults.push({ on: "rpc/organizer_add_manual_participant", times: 1, kind: "abort" });
     await page.getByRole("button", { name: "加入" }).click();
-    await page.getByText("不確定有沒有加入，請先核對名單。").waitFor();
+    await page.getByText("不確定「陳小華」有沒有加入，請核對名單。").waitFor();
     assert.equal(await page.getByLabel("姓名").inputValue(), "陳小華", "the name stays for the host to check");
     assert.equal(named("陳小華").length, 1);
+    // The one on the list is somebody else's: this page's guest is added only on saying so.
+    assert.equal(await page.getByRole("button", { name: "加入", exact: true }).isDisabled(), true);
+    await page.getByRole("button", { name: "不在名單上，再加一次" }).click();
+    await page.waitForFunction(() => [...document.querySelectorAll("li")].filter((li) => li.textContent.includes("陳小華")).length === 2);
+    assert.equal(named("陳小華").length, 2);
     await close();
   });
 
