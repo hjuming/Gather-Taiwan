@@ -322,7 +322,12 @@ export const cancelEvent = (eventId: string) => call("cancel_event", { p_event_i
 export const reportPaymentInstructions = (eventId: string) =>
   call("report_event_payment_instructions", { p_event_id: eventId, p_note: null });
 
-export const hostConfirm = (id: string) => call("organizer_confirm_registration", { p_registration_id: id });
+/** A host-added entry has no account, so its held seat is confirmed by editing it. */
+export function hostConfirm(row: RegistrationRow): Promise<unknown> {
+  return row.user_id === null
+    ? call("organizer_edit_manual_participant", { p_registration_id: row.id, p_display_name: null, p_contact: null, p_status: "confirmed" })
+    : call("organizer_confirm_registration", { p_registration_id: row.id });
+}
 export const hostDecline = (id: string) => call("organizer_decline_registration", { p_registration_id: id });
 export const hostAddGuest = (eventId: string, name: string, contact: string) =>
   call("organizer_add_manual_participant", {

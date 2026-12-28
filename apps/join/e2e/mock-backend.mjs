@@ -338,9 +338,20 @@ function rpc(state, name, args, userId) {
       registration(args.p_registration_id).status = "declined";
       return null;
     case "organizer_remove_registration":
-    case "organizer_remove_manual_participant":
-      registration(args.p_registration_id).status = "removed_by_organizer";
+    case "organizer_remove_manual_participant": {
+      const row = registration(args.p_registration_id);
+      const heldSeat = ["offered", "pending_organizer_confirmation", "confirmed"].includes(row.status);
+      row.status = "removed_by_organizer";
+      // promote_next_waitlisted_locked: the longest wait gets the seat; an
+      // entry without an account has it held for the host instead.
+      const next = heldSeat && state.registrations.find((candidate) => candidate.event_id === row.event_id && candidate.status === "waitlisted");
+      if (next) {
+        Object.assign(next, next.user_id === null
+          ? { status: "pending_organizer_confirmation" }
+          : { status: "offered", offer_expires_at: new Date(Date.now() + 86400000).toISOString() });
+      }
       return null;
+    }
     case "organizer_add_manual_participant": {
       const event = state.events.find((candidate) => candidate.id === args.p_event_id);
       const row = makeRegistration(event, {
@@ -420,6 +431,8 @@ export async function installBackend(page, state, { user = HOST, latency = 0 } =
       // No Retry-After: the client falls back to its own back-off.
       return route.fulfill({ status: 503, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: '{"message":"upstream unavailable"}' });
     }
+    // A read that answers, but from before the last write.
+    if (fault?.kind === "empty") return json([]);
     if (fault?.kind === "slow") await new Promise((resolve) => setTimeout(resolve, fault.ms));
     if (fault?.kind === "abort") return route.abort("connectionreset");
 

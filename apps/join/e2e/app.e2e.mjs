@@ -1007,6 +1007,73 @@ test("O4 the same sign-up arriving twice shows the registration it made, without
 });
 
 for (const width of [390, 1440]) {
+  test(`O4 a late read never leaves "registered" and "unconfirmed" on screen together (${width}px)`, async () => {
+    // The sign-up landed and was answered 23505; the first read afterwards
+    // is from before it, later reads show it.
+    const state = createBackend();
+    const { page, close } = await open("/app/e/event-rechao", { user: GUEST, state, viewport: { width, height: 900 } });
+    await page.getByRole("button", { name: "我要參加" }).waitFor();
+    state.faults.push({ on: "rpc/register_for_event", times: 1, kind: "conflict-after" }, { on: "GET /rest/v1/registrations", times: 1, kind: "empty" });
+    await page.getByRole("button", { name: "我要參加" }).click();
+    await page.waitForFunction(() => /你已報名|報名還沒確認/.test(document.body.innerText));
+    const both = () => page.evaluate(() => document.body.innerText.includes("你已報名") && document.body.innerText.includes("報名還沒確認"));
+    assert.equal(await both(), false);
+    // Whatever the page showed first, pressing on ends at one registration.
+    if (await page.getByRole("button", { name: "我要參加" }).count()) await page.getByRole("button", { name: "我要參加" }).click();
+    await page.getByText("你已報名").waitFor();
+    assert.equal(await both(), false);
+    assert.equal(await page.getByText("報名還沒確認").count(), 0);
+    assert.equal(guestRows(state).length, 1);
+    await close();
+  });
+
+  test(`O3 a waiting entry without an account gets its seat held for the host to confirm or release (${width}px)`, async () => {
+    const lineUp = () => {
+      const state = createBackend();
+      const event = state.events[0];
+      // Full: 4 confirmed + 1 awaiting the host. 等位的人 (added by the host) waits, then 小美.
+      event.capacity = 5;
+      state.registrations.push(
+        makeRegistration(event, { manual_display_name: "等位的人", status: "waitlisted", waitlisted_at: new Date(Date.now() - 2000).toISOString(), added_by_user_id: HOST.id }),
+        makeRegistration(event, { user_id: GUEST.id, display_name_snapshot: GUEST.name, status: "waitlisted", waitlisted_at: new Date(Date.now() - 1000).toISOString() }),
+      );
+      return state;
+    };
+    const item = (page, name) => page.getByRole("listitem").filter({ hasText: name });
+    const viewport = { width, height: 900 };
+
+    // The host removes a seated guest: the seat is held, not counted as attending.
+    const kept = lineUp();
+    const { page, close } = await open("/app/e/event-rechao", { state: kept, viewport });
+    page.on("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "移除王小明" }).click();
+    await item(page, "等位的人").getByText("待確認").waitFor();
+    assert.equal(await headcount(page).textContent(), "3 / 5");
+    await item(page, "小美").getByText("候補").waitFor();
+    assert.equal(await item(page, "等位的人").getByRole("button", { name: "婉拒" }).count(), 0);
+    // Option 1: confirm.
+    await item(page, "等位的人").getByRole("button", { name: "確認" }).click();
+    await page.waitForFunction(() => document.querySelector('[aria-label="出席人數"] strong').textContent === "4 / 5");
+    assert.equal(kept.registrations.find((row) => row.manual_display_name === "等位的人").status, "confirmed");
+    assert.equal(kept.registrations.find((row) => row.user_id === GUEST.id && row.event_id === kept.events[0].id).status, "waitlisted");
+    await close();
+
+    // Option 2: release. The next in line is offered the seat.
+    const released = lineUp();
+    const second = await open("/app/e/event-rechao", { state: released, viewport });
+    second.page.on("dialog", (dialog) => dialog.accept());
+    await second.page.getByRole("button", { name: "移除王小明" }).click();
+    await item(second.page, "等位的人").getByText("待確認").waitFor();
+    await second.page.getByRole("button", { name: "釋出等位的人" }).click();
+    await item(second.page, "小美").getByText("等對方回覆").waitFor();
+    assert.equal(await item(second.page, "等位的人").count(), 0);
+    assert.equal(released.registrations.find((row) => row.manual_display_name === "等位的人").status, "removed_by_organizer");
+    assert.equal(await second.page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
+    await second.close();
+  });
+}
+
+for (const width of [390, 1440]) {
   test(`O5 a gathering that is still loading says so, with no count and no buttons (${width}px)`, async () => {
     const viewport = { width, height: 900 };
     const quiet = async (page) => {

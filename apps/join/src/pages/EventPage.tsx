@@ -42,6 +42,9 @@ async function loadAttendance(event: EventRow) {
   return { registrations, isHost, headcount: counts.get(event.id) ?? null, fields };
 }
 
+/** A sign-up answered 23505; the roster read after it says what that meant. */
+class Collided extends Error {}
+
 export type ActionOutcome = "done" | "refused" | "unknown";
 
 /** Why the database turned a sign-up down; null when there is nothing to say. */
@@ -126,6 +129,9 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
   const [shared, setShared] = useState(false);
   const [reported, setReported] = useState(false);
   const [cancelled, setCancelled] = useState(false);
+  // The last sign-up was answered 23505. What that means is read off the
+  // latest roster, never remembered from an earlier read.
+  const [collided, setCollided] = useState(false);
 
   useEffect(() => {
     document.title = `${event.title}｜聚場台灣`;
@@ -185,11 +191,9 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
       }
       const fresh = await reload();
       if (!failure) return;
-      // The action already worked out what to tell the person.
-      if (failure instanceof Notice) throw failure;
       // Refused: say why. Outcome unknown but roster fresh: the screen now
       // shows what happened. Roster not fresh: the stale notice takes over.
-      const message = wasRefused(failure) ? refusal(failure) : fresh && !settles ? "連線中斷，以上是目前的狀態。" : null;
+      const message = wasRefused(failure) ? refusal(failure) : fresh && !settles && !(failure instanceof Collided) ? "連線中斷，以上是目前的狀態。" : null;
       if (message) throw new Notice(message);
     });
     return outcome;
@@ -210,18 +214,19 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
       attempt.current = { answers: sent, key: crypto.randomUUID(), before };
     }
     const started = attempt.current;
+    setCollided(false);
     const signUp = async () => {
       try {
         await registerForEvent(event.id, answers, started.key);
       } catch (error) {
         // 23505: this request collided with its own twin (the same key
         // arriving twice) or with a registration that already exists.
-        // Either way the answer is the registration itself: look for it.
+        // Either way the answer is the registration itself, and the read
+        // that follows every action is what looks for it. Rethrown without
+        // its code so the outcome counts as unknown and the key is kept.
         if ((error as { code?: unknown } | null)?.code !== "23505") throw error;
-        const found = (await getRegistrations(event.id)).some((row) => row.user_id === userId && ACTIVE_STATUSES.includes(row.status));
-        // Not there (yet): unconfirmed. The key is kept, so pressing again
-        // sends the same request and cannot make a second registration.
-        if (!found) throw new Notice("報名還沒確認，請再按一次。");
+        setCollided(true);
+        throw new Collided();
       }
     };
     void act("報名失敗，請再試一次。", signUp, { refusal: registerRefusal }).then((outcome) => {
@@ -319,6 +324,7 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
         )}
 
         {error && <p className="error" role="alert">{error}</p>}
+        {collided && current && seat.kind === "open" && <p className="error" role="alert">報名還沒確認，請再按一次。</p>}
         {seat.kind !== "cancelled" && seat.kind !== "ended" && (
           <button type="button" className="btn btn--quiet" onClick={handleShare}>{shared ? "已複製邀請" : "分享"}</button>
         )}

@@ -1,5 +1,6 @@
--- Checks for 20261228080000: removing a manually added participant offers
--- the freed seat to the waitlist of the same seat pool.
+-- Checks for 20261228080000 and 20261228090000: removing a manually added
+-- participant offers the freed seat to the waitlist of the same seat pool,
+-- and a waitlisted entry without an account has its seat held for the host.
 -- Self-asserting; one transaction, rolled back.
 --   psql -f scripts/verify-manual-removal-promotion.sql
 \set ON_ERROR_STOP on
@@ -153,28 +154,123 @@ insert into expectations values
    'U7=confirmed/public, W=removed_by_organizer/public, U8=waitlisted/public');
 
 -- ---------------------------------------------------------------------------
--- The next in line was added by the host and has no account: the engine
--- cannot offer it a seat. The removal still works, promotes nobody, and
--- does not move U11 ahead of that entry.
+-- 20261228090000. The next in line was added by the host and has no
+-- account. Two gatherings of 1 seat, same line-up: A seated; W (manual)
+-- then U11 waiting. One is confirmed by the host, the other released.
 -- ---------------------------------------------------------------------------
 set local role authenticated;
 set local request.jwt.claim.sub = :'host';
 insert into public.events (organizer_id, created_by_user_id, slug, title, status, visibility, timezone, starts_at, ends_at, capacity, roster_show_capacity)
-values (:'org_id', :'host', 'r4-manual-next', 'Next in line has no account', 'published', 'unlisted', 'Asia/Taipei', now() + interval '5 days', now() + interval '5 days 2 hours', 1, true)
-returning id as manual_next_id \gset
-select public.organizer_add_manual_participant(:'manual_next_id', 'A', null, 'confirmed') as manual_next_a \gset
-select public.organizer_add_manual_participant(:'manual_next_id', 'W', null, 'waitlisted') \gset
+select :'org_id', :'host', slug, slug, 'published', 'unlisted', 'Asia/Taipei', now() + interval '5 days', now() + interval '5 days 2 hours', 1, true
+from unnest(array['r4-keep', 'r4-release', 'r4-cancel']) slug;
+select id as keep_id from public.events where slug = 'r4-keep' \gset
+select id as release_id from public.events where slug = 'r4-release' \gset
+select id as cancel_id from public.events where slug = 'r4-cancel' \gset
+select public.organizer_add_manual_participant(:'keep_id', 'A', null, 'confirmed') as keep_a \gset
+select public.organizer_add_manual_participant(:'keep_id', 'W', null, 'waitlisted') as keep_w \gset
+select public.organizer_add_manual_participant(:'release_id', 'A', null, 'confirmed') as release_a \gset
+select public.organizer_add_manual_participant(:'release_id', 'W', null, 'waitlisted') as release_w \gset
 set local request.jwt.claim.sub = 'c0000000-0000-4000-8000-000000000011';
-select public.register_for_event(:'manual_next_id', 'r4-manual-next-11') \gset
+select public.register_for_event(:'keep_id', 'r4-keep-11') \gset
+select public.register_for_event(:'release_id', 'r4-release-11') \gset
+
 set local request.jwt.claim.sub = :'host';
 insert into expectations values
   ('removal works when the next in line has no account',
-   pg_temp.attempt(format('select public.organizer_remove_manual_participant(%L)', :'manual_next_a')), 'ok');
+   pg_temp.attempt(format('select public.organizer_remove_manual_participant(%L)', :'keep_a'))
+   || '/' || pg_temp.attempt(format('select public.organizer_remove_manual_participant(%L)', :'release_a')), 'ok/ok');
 reset role;
 insert into expectations values
-  ('and it promotes nobody past that entry',
-   pg_temp.roster(:'manual_next_id'),
-   'A=removed_by_organizer/public, W=waitlisted/public, U11=waitlisted/public');
+  ('the seat is held for the host to confirm; nobody behind moves up',
+   pg_temp.roster(:'keep_id'),
+   'A=removed_by_organizer/public, W=pending_organizer_confirmation/public, U11=waitlisted/public');
+insert into expectations
+select 'a held seat has no deadline and is on record', (offer_expires_at is null) || ' ' ||
+       (select count(*) from public.audit_logs where registration_id = :'keep_w' and action = 'registration.manual_seat_held'), 'true 1'
+from public.registrations where id = :'keep_w';
+
+-- U12 signs up now: the seat is taken, so U12 waits behind U11.
+set local role authenticated;
+set local request.jwt.claim.sub = 'c0000000-0000-4000-8000-000000000012';
+select public.register_for_event(:'keep_id', 'r4-keep-12') \gset
+select public.register_for_event(:'release_id', 'r4-release-12') \gset
+insert into expectations
+select 'held, not attending: counts against capacity but not as going; U12 cannot jump in',
+       going || ' going, ' || held || ' held, ' || waitlisted || ' waiting, U12 ' ||
+       (select status from public.registrations where event_id = :'keep_id' and user_id = auth.uid()),
+       '0 going, 1 held, 2 waiting, U12 waitlisted'
+from public.event_headcounts(array[:'keep_id']::uuid[]);
+
+-- Only the host decides.
+insert into expectations values
+  ('someone who is not the host can neither confirm nor release',
+   pg_temp.attempt(format('select public.organizer_edit_manual_participant(%L, null, null, ''confirmed'')', :'keep_w'))
+   || '/' || pg_temp.attempt(format('select public.organizer_remove_manual_participant(%L)', :'keep_w')), '42501/42501');
+
+-- Option 1: the host confirms. Doing it twice changes nothing more.
+set local request.jwt.claim.sub = :'host';
+select public.organizer_edit_manual_participant(:'keep_w', null, null, 'confirmed');
+select public.organizer_edit_manual_participant(:'keep_w', null, null, 'confirmed');
+reset role;
+insert into expectations
+select 'confirmed by the host: now attending, the queue is untouched',
+       going || ' going, ' || held || ' held; ' || pg_temp.roster(:'keep_id'),
+       '1 going, 1 held; A=removed_by_organizer/public, W=confirmed/public, U11=waitlisted/public, U12=waitlisted/public'
+from public.event_headcounts(array[:'keep_id']::uuid[]);
+
+-- Option 2: the host releases. The seat goes to the next in line, in order.
+set local role authenticated;
+set local request.jwt.claim.sub = :'host';
+select public.organizer_remove_manual_participant(:'release_w');
+reset role;
+insert into expectations values
+  ('released by the host: the next in line is offered the seat',
+   pg_temp.roster(:'release_id'),
+   'A=removed_by_organizer/public, W=removed_by_organizer/public, U11=offered/public, U12=waitlisted/public');
+set local role authenticated;
+set local request.jwt.claim.sub = :'host';
+select public.organizer_remove_manual_participant(:'release_w');
+reset role;
+insert into expectations values
+  ('releasing again offers nothing more',
+   pg_temp.roster(:'release_id'),
+   'A=removed_by_organizer/public, W=removed_by_organizer/public, U11=offered/public, U12=waitlisted/public');
+
+-- The same hold applies whatever frees the seat: here a guest cancels.
+set local role authenticated;
+set local request.jwt.claim.sub = 'c0000000-0000-4000-8000-000000000010';
+select public.register_for_event(:'cancel_id', 'r4-cancel-10') as cancel_reg \gset
+set local request.jwt.claim.sub = :'host';
+select public.organizer_add_manual_participant(:'cancel_id', 'W', null, 'waitlisted') \gset
+set local request.jwt.claim.sub = 'c0000000-0000-4000-8000-000000000010';
+insert into expectations values
+  ('a guest can cancel when the next in line has no account',
+   pg_temp.attempt(format('select public.cancel_registration(%L, ''r4-cancel-10-cancel'')', :'cancel_reg')), 'ok');
+reset role;
+insert into expectations values
+  ('and that seat is held for the host too',
+   pg_temp.roster(:'cancel_id'), 'U10=cancelled/public, W=pending_organizer_confirmation/public');
+-- 20261228100000: the engine's internal steps cannot be called directly.
+set local role authenticated;
+set local request.jwt.claim.sub = 'c0000000-0000-4000-8000-000000000012';
+insert into expectations values
+  ('a signed-in user cannot promote or sweep directly',
+   pg_temp.attempt(format('select public.promote_next_waitlisted_locked(%L, ''public'')', :'keep_id'))
+   || '/' || pg_temp.attempt(format('select public.sweep_event_locked(%L)', :'keep_id')), '42501/42501');
+set local role anon;
+insert into expectations values
+  ('nor can a visitor',
+   pg_temp.attempt(format('select public.promote_next_waitlisted_locked(%L, ''public'')', :'keep_id'))
+   || '/' || pg_temp.attempt(format('select public.sweep_event_locked(%L)', :'keep_id')), '42501/42501');
+reset role;
+insert into expectations values
+  ('and the queue is as it was', pg_temp.roster(:'keep_id'),
+   'A=removed_by_organizer/public, W=confirmed/public, U11=waitlisted/public, U12=waitlisted/public');
+insert into expectations
+select 'the promotion function itself is not callable by clients',
+       has_function_privilege('authenticated', p.oid, 'execute') || '/' || has_function_privilege('anon', p.oid, 'execute') || ' ' || p.prosecdef,
+       'false/false true'
+from pg_proc p where p.oid = 'public.promote_next_waitlisted_locked(uuid,public.seat_pool)'::regprocedure;
 
 -- ---------------------------------------------------------------------------
 -- Who may do it is as before.
@@ -207,8 +303,8 @@ begin
   if exists (select 1 from expectations where actual is distinct from expected) then
     raise exception 'manual removal verification failed';
   end if;
-  if (select count(*) from expectations) <> 16 then
-    raise exception 'expected 16 checks to run, ran %', (select count(*) from expectations);
+  if (select count(*) from expectations) <> 28 then
+    raise exception 'expected 28 checks to run, ran %', (select count(*) from expectations);
   end if;
 end $$;
 \echo 'manual removal promotion: all checks passed'

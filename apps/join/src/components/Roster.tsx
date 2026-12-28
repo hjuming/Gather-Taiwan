@@ -108,6 +108,9 @@ export default function Roster({
         {rows.map((row) => {
           const rowName = row.manual_display_name ?? row.display_name_snapshot ?? "未具名";
           const detail = [ROSTER_STATUS[row.status], row.manual_contact].filter(Boolean).join("　");
+          // A host-added entry whose turn came: its seat is held until the
+          // host confirms it or releases it to the next in line.
+          const held = row.user_id === null && row.status === "pending_organizer_confirmation";
           return (
             <li key={row.id} className="item">
               <span>
@@ -115,26 +118,28 @@ export default function Roster({
                 {detail && <span className="muted">{detail}</span>}
               </span>
               <span className="row">
+                {row.status === "pending_organizer_confirmation" && (
+                  <button type="button" className="link" disabled={pending} onClick={() => void act("確認失敗，請再試一次。", () => hostConfirm(row))}>
+                    確認
+                  </button>
+                )}
                 {row.status === "pending_organizer_confirmation" && row.user_id !== null && (
-                  <>
-                    <button type="button" className="link" disabled={pending} onClick={() => void act("確認失敗，請再試一次。", () => hostConfirm(row.id))}>
-                      確認
-                    </button>
-                    <button type="button" className="link" disabled={pending} onClick={() => void act("操作失敗，請再試一次。", () => hostDecline(row.id))}>
-                      婉拒
-                    </button>
-                  </>
+                  <button type="button" className="link" disabled={pending} onClick={() => void act("操作失敗，請再試一次。", () => hostDecline(row.id))}>
+                    婉拒
+                  </button>
                 )}
                 <button
                   type="button"
                   className="link"
                   disabled={pending}
-                  aria-label={`移除${rowName}`}
+                  aria-label={`${held ? "釋出" : "移除"}${rowName}`}
                   onClick={() => {
-                    if (window.confirm(`把${rowName}從名單移除？`)) void act("移除失敗，請再試一次。", () => hostRemove(row));
+                    if (window.confirm(held ? `釋出${rowName}的名額，讓下一位遞補？` : `把${rowName}從名單移除？`)) {
+                      void act("移除失敗，請再試一次。", () => hostRemove(row));
+                    }
                   }}
                 >
-                  移除
+                  {held ? "釋出" : "移除"}
                 </button>
               </span>
             </li>
