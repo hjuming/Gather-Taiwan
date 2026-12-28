@@ -34,7 +34,8 @@ feed，兩者都需要正式環境的 secrets）。開 `http://localhost:5173/ap
 `scripts/local-postgres-shim.sql`、`supabase/migrations/*.sql`，再跑
 `psql -f scripts/verify-event-headcounts.sql`、`psql -f scripts/verify-review-fixes.sql`、
 `psql -f scripts/verify-answers-and-offers.sql`、`psql -f scripts/verify-answer-edge-cases.sql`、
-`psql -f scripts/verify-manual-removal-promotion.sql` 與 `bash scripts/verify-seat-race.sh`（皆自我斷言，失敗即非零結束）。CI 的
+`psql -f scripts/verify-manual-removal-promotion.sql`、
+`psql -f scripts/verify-manual-seat-lifecycle.sql` 與 `bash scripts/verify-seat-race.sh`（皆自我斷言，失敗即非零結束）。CI 的
 `database` job 就是這樣跑。
 
 ## 2026-12-28 新版介面與出席人數
@@ -161,7 +162,18 @@ migration 或 concurrency PASS。
 `sweep_event_locked()` 與 `promote_next_waitlisted_locked()` 建立時沒有收回預設執行
 權限，任何人可經 API 直接呼叫遞補。現在只允許引擎自己的函式呼叫。
 
-第 4 點補充：23505 之後「是否已報名」只看最新一次讀回的名單，不會同時顯示「你已報名」
+`20261228110000_no_notification_without_recipient.sql`（**未套用到雲端**）：
+`emit_registration_event()` 遇到沒有帳號的名單不再排通知（原本會違反非空限制而失敗），
+稽核照寫。整場取消 `cancel_event()` 因此不再被手動名單卡住；函式本身沒有改。
+
+`20261228120000_manual_seat_release.sql`（**未套用到雲端**）：
+- `organizer_edit_manual_participant()` 把占位的名單改成取消／移除時，席位依序遞補
+  （原本只有移除會）；已不占位的名單重複操作不會多遞補一人。
+- 新增 `organizer_release_manual_hold()`：只釋出「待主辦確認」的保留席，狀態已變
+  （例如另一頁已確認）就拒絕。名單上的「釋出」改用它，舊頁不會誤刪已確認的人。
+
+第 4 點補充：「報名還沒確認」只在動作後的讀回完成、且確實查無報名時才顯示；一旦讀到
+報名就不再出現（之後取消也不會冒出來）。23505 之後「是否已報名」只看最新一次讀回的名單，不會同時顯示「你已報名」
 與「報名還沒確認」。
 
 ## 2026-08-05 已更新項目

@@ -1027,6 +1027,49 @@ for (const width of [390, 1440]) {
     await close();
   });
 
+  test(`O4 "unconfirmed" is said only after a finished read found nothing, and never lingers (${width}px)`, async () => {
+    const state = createBackend();
+    const { page, close } = await open("/app/e/event-rechao", { user: GUEST, state, viewport: { width, height: 900 } });
+    await page.getByRole("button", { name: "我要參加" }).waitFor();
+    state.faults.push({ on: "rpc/register_for_event", times: 1, kind: "conflict-after" }, { on: "GET /rest/v1/registrations", times: 1, kind: "slow", ms: 1800 });
+    await page.getByRole("button", { name: "我要參加" }).click();
+    // While the read is still out, nothing is claimed either way.
+    for (const wait of [450, 450, 450]) {
+      await page.waitForTimeout(wait);
+      assert.equal(await page.getByText("報名還沒確認").count(), 0, "no verdict before the read is back");
+    }
+    await page.getByText("你已報名").waitFor();
+    assert.equal(await page.getByText("報名還沒確認").count(), 0);
+    // Cancelling afterwards must not bring the old sentence back.
+    await page.getByRole("button", { name: "取消報名" }).click();
+    await page.getByRole("button", { name: "我要參加" }).waitFor();
+    assert.equal(guestRows(state, ["cancelled"]).length, 1);
+    assert.equal(await page.getByText("報名還沒確認").count(), 0);
+    assert.equal(await page.getByRole("alert").count(), 0);
+    // And signing up again works, as a new registration.
+    await page.getByRole("button", { name: "我要參加" }).click();
+    await page.getByText("你已報名").waitFor();
+    assert.equal(guestRows(state, ["confirmed"]).length, 1);
+    await close();
+  });
+
+  test(`O3 releasing from a page that is behind does not remove a guest confirmed meanwhile (${width}px)`, async () => {
+    const state = createBackend();
+    const held = makeRegistration(state.events[0], { manual_display_name: "等位的人", status: "pending_organizer_confirmation", added_by_user_id: HOST.id });
+    state.registrations.push(held);
+    const { page, close } = await open("/app/e/event-rechao", { state, viewport: { width, height: 900 } });
+    page.on("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "釋出等位的人" }).waitFor();
+    held.status = "confirmed"; // confirmed from another page
+    await page.getByRole("button", { name: "釋出等位的人" }).click();
+    await page.getByRole("alert").waitFor();
+    assert.equal(held.status, "confirmed", "the guest is still on the list");
+    // The list has been read again: the entry is an ordinary guest now.
+    await page.getByRole("button", { name: "移除等位的人" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "釋出等位的人" }).count(), 0);
+    await close();
+  });
+
   test(`O3 a waiting entry without an account gets its seat held for the host to confirm or release (${width}px)`, async () => {
     const lineUp = () => {
       const state = createBackend();

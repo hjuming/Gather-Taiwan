@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { hostAddGuest, hostConfirm, hostDecline, hostRemove } from "../lib/api";
+import { hostAddGuest, hostConfirm, hostDecline, hostReleaseHold, hostRemove } from "../lib/api";
 import type { RegistrationRow, RegistrationStatus } from "../lib/types";
 
 const ROSTER_STATUS: Partial<Record<RegistrationStatus, string>> = {
@@ -134,7 +134,11 @@ export default function Roster({
                   disabled={pending}
                   aria-label={`${held ? "釋出" : "移除"}${rowName}`}
                   onClick={() => {
-                    if (window.confirm(held ? `釋出${rowName}的名額，讓下一位遞補？` : `把${rowName}從名單移除？`)) {
+                    if (held) {
+                      if (window.confirm(`釋出${rowName}的名額，讓下一位遞補？`)) {
+                        void act("沒有釋出，請看更新後的名單。", () => hostReleaseHold(row.id));
+                      }
+                    } else if (window.confirm(`把${rowName}從名單移除？`)) {
                       void act("移除失敗，請再試一次。", () => hostRemove(row));
                     }
                   }}

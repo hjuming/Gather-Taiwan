@@ -337,6 +337,13 @@ export const hostAddGuest = (eventId: string, name: string, contact: string) =>
     p_status: "confirmed",
   });
 
+/**
+ * Gives up a seat held for a host-added entry. Refused (55000) when the
+ * entry is no longer awaiting confirmation, so a page that is behind
+ * cannot remove a guest who was confirmed in the meantime.
+ */
+export const hostReleaseHold = (id: string) => call("organizer_release_manual_hold", { p_registration_id: id });
+
 /** Self-registered and host-added rows are removed through different RPCs. */
 export function hostRemove(row: RegistrationRow): Promise<unknown> {
   return row.user_id === null

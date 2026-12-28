@@ -79,6 +79,8 @@ jobs:
         run: psql -f scripts/verify-answer-edge-cases.sql
       - name: Verify a removed manual guest's seat goes to the waitlist of the same pool
         run: psql -f scripts/verify-manual-removal-promotion.sql
+      - name: Verify manual entries through gathering cancellation, edit-cancel and guarded release
+        run: psql -f scripts/verify-manual-seat-lifecycle.sql
       - name: Verify seats stay consistent under concurrent sign-ups and cancellations
         run: bash scripts/verify-seat-race.sh
   local-supabase:

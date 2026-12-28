@@ -129,8 +129,9 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
   const [shared, setShared] = useState(false);
   const [reported, setReported] = useState(false);
   const [cancelled, setCancelled] = useState(false);
-  // The last sign-up was answered 23505. What that means is read off the
-  // latest roster, never remembered from an earlier read.
+  // The last sign-up was answered 23505 and the read after it has come
+  // back. What that means is read off the latest roster; once a
+  // registration has been seen the question is closed for good.
   const [collided, setCollided] = useState(false);
 
   useEffect(() => {
@@ -165,7 +166,8 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
     if (started && current && registrations.some((row) => row.user_id === userId && !started.before.includes(row.id))) {
       attempt.current = null;
     }
-  }, [registrations, current, userId]);
+    if (current && mine) setCollided(false);
+  }, [registrations, current, userId, mine]);
 
   /**
    * Runs an action, then reads the roster back whatever happened, because a
@@ -215,6 +217,7 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
     }
     const started = attempt.current;
     setCollided(false);
+    let hit = false;
     const signUp = async () => {
       try {
         await registerForEvent(event.id, answers, started.key);
@@ -225,13 +228,15 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
         // that follows every action is what looks for it. Rethrown without
         // its code so the outcome counts as unknown and the key is kept.
         if ((error as { code?: unknown } | null)?.code !== "23505") throw error;
-        setCollided(true);
+        hit = true;
         throw new Collided();
       }
     };
     void act("報名失敗，請再試一次。", signUp, { refusal: registerRefusal }).then((outcome) => {
       // Answered either way: this attempt is over.
       if (outcome !== "unknown" && attempt.current === started) attempt.current = null;
+      // Said only now, when the read that followed is back.
+      setCollided(hit);
     });
   }
 

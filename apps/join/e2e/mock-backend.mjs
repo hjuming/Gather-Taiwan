@@ -338,8 +338,12 @@ function rpc(state, name, args, userId) {
       registration(args.p_registration_id).status = "declined";
       return null;
     case "organizer_remove_registration":
+    case "organizer_release_manual_hold":
     case "organizer_remove_manual_participant": {
       const row = registration(args.p_registration_id);
+      if (name === "organizer_release_manual_hold" && row.status !== "pending_organizer_confirmation") {
+        throw new Refusal("55000", "this seat is no longer awaiting confirmation");
+      }
       const heldSeat = ["offered", "pending_organizer_confirmation", "confirmed"].includes(row.status);
       row.status = "removed_by_organizer";
       // promote_next_waitlisted_locked: the longest wait gets the seat; an
