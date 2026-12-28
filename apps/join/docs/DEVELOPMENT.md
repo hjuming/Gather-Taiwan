@@ -33,8 +33,8 @@ feed，兩者都需要正式環境的 secrets）。開 `http://localhost:5173/ap
 不需要 Supabase 也能驗證 migration：在任一 PostgreSQL 16 上依序套用
 `scripts/local-postgres-shim.sql`、`supabase/migrations/*.sql`，再跑
 `psql -f scripts/verify-event-headcounts.sql`、`psql -f scripts/verify-review-fixes.sql`、
-`psql -f scripts/verify-answers-and-offers.sql`、`psql -f scripts/verify-answer-edge-cases.sql`
-與 `bash scripts/verify-seat-race.sh`（皆自我斷言，失敗即非零結束）。CI 的
+`psql -f scripts/verify-answers-and-offers.sql`、`psql -f scripts/verify-answer-edge-cases.sql`、
+`psql -f scripts/verify-manual-removal-promotion.sql` 與 `bash scripts/verify-seat-race.sh`（皆自我斷言，失敗即非零結束）。CI 的
 `database` job 就是這樣跑。
 
 ## 2026-12-28 新版介面與出席人數
@@ -64,8 +64,9 @@ feed，兩者都需要正式環境的 secrets）。開 `http://localhost:5173/ap
 - 讀取失敗一律原地「重試」；動作送出後一定回讀名單，回讀失敗時不再提供動作，
   只提供「重試」，避免重複送出。報名在同一份答案下重送會沿用同一個 idempotency key。
 - supabase-js 會自動重試失敗的讀取（GET），所以畫面上的讀取錯誤代表重試後仍失敗。
-- 已知限制：資料庫沒有讓使用者填生日的入口（`users.birth_date` 不開放更新），
-  有年齡限制的聚會目前只能看到「N 歲以上」與被拒原因，無法線上補資料。
+- 已知限制：資料庫沒有讓使用者填生日的入口（`users.birth_date` 不開放更新）。
+  業主 2026-12-28 裁定保留年齡限制、這次不蒐集生日：聚會頁寫明「N 歲以上（無法線上
+  驗證年齡）」，被拒時提示聯絡主辦人。生日蒐集另案規劃。
 
 ### `pnpm verify:p1-02` 目前在任何 migration 狀態都無法通過
 
@@ -132,6 +133,25 @@ migration 或 concurrency PASS。
 - 主辦加人：伺服器沒有回覆時不再以姓名或聯絡方式比對名單（另一個分頁可能加了同名
   的人），一律保留輸入並提示「不確定有沒有加入，請先核對名單」，是否重送由主辦決定。
   加入成功後只清掉送出的那份內容，等待期間輸入的下一位會保留。
+
+## 2026-12-28 業主五項裁定
+
+1. `20261228030000_event_fields_host_write_grant.sql` 保留：只讓登入者執行欄位名稱
+   檢查函式，資料存取規則不變。
+2. 年齡限制保留，明示無法驗齡，不新增生日蒐集（見上）。
+3. 主辦移除手動加入者而釋出席位時，同一名額類別的候補優先：
+   `20261228080000_manual_removal_promotes_waitlist.sql`（**未套用到雲端**，接在
+   `20261228070000` 之後）。沿用席位引擎的 `sweep_event_locked()` 與
+   `promote_next_waitlisted_locked()`，候補者收到 24 小時的保留席。
+4. 同一個 idempotency key 同時送達、其中一個收到 23505 時，頁面先查原報名：查到就
+   顯示它，查不到就提示「報名還沒確認，請再按一次」並沿用同一個 key，不會重複建單。
+5. 聚會頁讀取期間顯示「正在讀取聚會」與已經讀到的資料（名稱、時間、地點），不顯示
+   人數，也不提供按鈕。
+
+**席位引擎的既有問題（未修，待裁）**：排在候補最前面的若是主辦手動加入、沒有帳號的
+名單，`promote_next_waitlisted_locked()` 會因通知沒有收件人而失敗，連帶讓觸發它的
+動作失敗（實測：賓客在這種情況下無法取消報名）。第 3 點的新函式遇到這種情況不會
+失敗，但也不遞補任何人，由主辦自行處理。
 
 ## 2026-08-05 已更新項目
 

@@ -449,9 +449,9 @@ test("older gatherings keep working: password, age limit, invite-only, host appr
   const aged = createBackend();
   aged.events[0].min_age = 18;
   const adult = await open("/app/e/event-rechao", { user: GUEST, state: aged });
-  await adult.page.getByText("18 歲以上").waitFor();
+  await adult.page.getByText("18 歲以上（無法線上驗證年齡）").waitFor();
   await adult.page.getByRole("button", { name: "我要參加" }).click();
-  await adult.page.getByText("這場聚會有年齡限制，請聯絡主辦人。").waitFor();
+  await adult.page.getByText("這裡無法驗證年齡，報名請聯絡主辦人。").waitFor();
   await adult.close();
 
   const invited = createBackend();
@@ -934,6 +934,70 @@ test("R2-G the contact form refuses a message the mail would cut, and locks whil
   assert.equal(await page.getByLabel("名字").inputValue(), "阿明");
   await close();
 });
+
+// ---------------------------------------------------------------------------
+// Owner rulings of 2026-12-28 (items 4 and 5).
+// ---------------------------------------------------------------------------
+
+test("O4 the same sign-up arriving twice shows the registration it made, without a second one", async () => {
+  // This request lost the race: the database says 23505 and the twin made the registration.
+  const state = createBackend();
+  const { page, close } = await open("/app/e/event-rechao", { user: GUEST, state });
+  await page.getByRole("button", { name: "我要參加" }).waitFor();
+  state.faults.push({ on: "rpc/register_for_event", times: 1, kind: "conflict-after" });
+  await page.getByRole("button", { name: "我要參加" }).click();
+  await page.getByText("你已報名").waitFor();
+  assert.equal(await page.getByRole("alert").count(), 0);
+  assert.equal(guestRows(state).length, 1);
+  await close();
+
+  // 23505 but no registration to be found: say it is not confirmed, and
+  // let the same request be sent again rather than make another.
+  const none = createBackend();
+  const other = await open("/app/e/event-rechao", { user: GUEST, state: none });
+  await other.page.getByRole("button", { name: "我要參加" }).waitFor();
+  none.faults.push({ on: "rpc/register_for_event", times: 1, kind: "conflict" });
+  await other.page.getByRole("button", { name: "我要參加" }).click();
+  await other.page.getByText("報名還沒確認，請再按一次。").waitFor();
+  assert.equal(guestRows(none).length, 0);
+  await other.page.getByRole("button", { name: "我要參加" }).click();
+  await other.page.getByText("你已報名").waitFor();
+  assert.equal(guestRows(none).length, 1);
+  const keys = none.requests.filter((request) => request.includes("register_for_event"));
+  assert.equal(keys.length, 2);
+  await other.close();
+});
+
+for (const width of [390, 1440]) {
+  test(`O5 a gathering that is still loading says so, with no count and no buttons (${width}px)`, async () => {
+    const viewport = { width, height: 900 };
+    const quiet = async (page) => {
+      assert.equal(await page.getByLabel("出席人數").count(), 0, "no count is guessed");
+      assert.equal(await page.getByRole("button", { name: /我要參加|排候補|取消報名|加入/ }).count(), 0, "no action is offered");
+    };
+
+    // Nothing is known yet.
+    const state = createBackend();
+    state.faults.push({ on: "GET /rest/v1/events", times: 1, kind: "slow", ms: 2500 });
+    const { page, close } = await open("/app/e/event-rechao", { state, viewport });
+    await page.getByRole("status").filter({ hasText: "正在讀取聚會" }).waitFor({ timeout: 1500 });
+    await quiet(page);
+    await page.getByLabel("出席人數").waitFor();
+    assert.equal(await page.getByRole("status").count(), 0);
+    await close();
+
+    // The gathering is known, who is coming is not: show what there is.
+    const slow = createBackend();
+    slow.faults.push({ on: "GET /rest/v1/registrations", times: 1, kind: "slow", ms: 2500 });
+    const second = await open("/app/e/event-rechao", { user: GUEST, state: slow, viewport });
+    await second.page.getByRole("heading", { name: "週五熱炒" }).waitFor({ timeout: 1500 });
+    await second.page.getByRole("status").filter({ hasText: "正在讀取聚會" }).waitFor({ timeout: 1500 });
+    await quiet(second.page);
+    await second.page.getByRole("button", { name: "我要參加" }).waitFor();
+    assert.equal(await second.page.getByRole("status").count(), 0);
+    await second.close();
+  });
+}
 
 // Long titles, at every width: unbroken Latin, a URL, long Chinese, mixed.
 const LONG_TITLES = [

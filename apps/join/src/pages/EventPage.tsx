@@ -49,7 +49,7 @@ function registerRefusal(error: unknown): string | null {
   const message = String((error as { message?: unknown } | null)?.message ?? "");
   if (message.includes("already exists")) return null;
   if (message.includes("requires an invitation")) return "這場聚會僅限受邀者。";
-  if (message.includes("birth date")) return "這場聚會有年齡限制，請聯絡主辦人。";
+  if (message.includes("birth date")) return "這裡無法驗證年齡，報名請聯絡主辦人。";
   if (message.includes("minimum age")) return "未達這場聚會的年齡限制。";
   if (message.includes("not open")) return "報名已截止。";
   if (message.includes("required field")) return "請填寫必填欄位。";
@@ -64,10 +64,15 @@ export default function EventPage() {
   const userId = session?.user.id ?? null;
   const [loaded, reload] = useLoad(loading ? null : `${slug}:${userId}`, () => getEventBySlug(slug));
 
-  if (loaded.status === "loading") return null;
+  if (loaded.status === "loading") return <Reading />;
   if (loaded.status === "error") return <LoadError retry={reload} />;
   if (!loaded.data) return <Locked slug={slug} signedIn={userId !== null} onUnlocked={reload} />;
   return <Gathering key={loaded.data.id} event={loaded.data} userId={userId} />;
+}
+
+/** Shown while waiting, instead of a blank page; never a guessed count or a button. */
+function Reading() {
+  return <p className="lead" role="status">正在讀取聚會</p>;
 }
 
 /**
@@ -180,6 +185,8 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
       }
       const fresh = await reload();
       if (!failure) return;
+      // The action already worked out what to tell the person.
+      if (failure instanceof Notice) throw failure;
       // Refused: say why. Outcome unknown but roster fresh: the screen now
       // shows what happened. Roster not fresh: the stale notice takes over.
       const message = wasRefused(failure) ? refusal(failure) : fresh && !settles ? "連線中斷，以上是目前的狀態。" : null;
@@ -203,7 +210,21 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
       attempt.current = { answers: sent, key: crypto.randomUUID(), before };
     }
     const started = attempt.current;
-    void act("報名失敗，請再試一次。", () => registerForEvent(event.id, answers, started.key), { refusal: registerRefusal }).then((outcome) => {
+    const signUp = async () => {
+      try {
+        await registerForEvent(event.id, answers, started.key);
+      } catch (error) {
+        // 23505: this request collided with its own twin (the same key
+        // arriving twice) or with a registration that already exists.
+        // Either way the answer is the registration itself: look for it.
+        if ((error as { code?: unknown } | null)?.code !== "23505") throw error;
+        const found = (await getRegistrations(event.id)).some((row) => row.user_id === userId && ACTIVE_STATUSES.includes(row.status));
+        // Not there (yet): unconfirmed. The key is kept, so pressing again
+        // sends the same request and cannot make a second registration.
+        if (!found) throw new Notice("報名還沒確認，請再按一次。");
+      }
+    };
+    void act("報名失敗，請再試一次。", signUp, { refusal: registerRefusal }).then((outcome) => {
       // Answered either way: this attempt is over.
       if (outcome !== "unknown" && attempt.current === started) attempt.current = null;
     });
@@ -226,7 +247,8 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
   const fee = formatFee(event.fee_amount);
   const terms = [
     fee && `每人 ${fee}`,
-    event.min_age !== null && `${event.min_age} 歲以上`,
+    // The site has no way to check anyone's age; say so next to the limit.
+    event.min_age !== null && `${event.min_age} 歲以上（無法線上驗證年齡）`,
     event.invite_only && "僅限受邀",
   ].filter(Boolean);
   const place = [event.location_name, event.location_address].filter(Boolean).join("　");
@@ -258,6 +280,7 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
         {seat.kind === "ended" && <p className="lead">這場聚會已結束</p>}
         {seat.kind === "closed" && <p className="lead">報名已截止</p>}
 
+        {attendance.status === "loading" && <Reading />}
         {attendance.status === "error" && <LoadError retry={reload} />}
         {attendance.status === "ready" && attendance.stale && <LoadError retry={reload}>讀不到最新狀態。</LoadError>}
 

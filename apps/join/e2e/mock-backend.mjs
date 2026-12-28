@@ -435,6 +435,9 @@ export async function installBackend(page, state, { user = HOST, latency = 0 } =
 
     const rpcMatch = url.pathname.match(/^\/rest\/v1\/rpc\/(.+)$/);
     if (rpcMatch) {
+      const duplicate = { code: "23505", message: 'duplicate key value violates unique constraint "idempotency_requests_pkey"' };
+      // The loser of two identical requests: refused, and nothing done by it.
+      if (fault?.kind === "conflict") return json(duplicate, 409);
       let result;
       try {
         result = rpc(state, rpcMatch[1], request.postDataJSON() ?? {}, userId);
@@ -442,6 +445,8 @@ export async function installBackend(page, state, { user = HOST, latency = 0 } =
         if (!(error instanceof Refusal)) throw error;
         return json(error.reply.body, error.reply.status);
       }
+      // "conflict-after": the twin request won; this one is told 23505.
+      if (fault?.kind === "conflict-after") return json(duplicate, 409);
       return fault?.kind === "lost" ? route.abort("connectionreset") : json(result);
     }
 
