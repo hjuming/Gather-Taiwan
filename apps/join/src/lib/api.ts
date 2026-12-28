@@ -269,6 +269,18 @@ export async function organizerRemoveManualParticipant(registrationId: string): 
   if (error) throw error;
 }
 
+/**
+ * Gives up a seat held for a host-added entry. Refused (55000) when the
+ * entry is no longer awaiting confirmation, so a page that is behind
+ * cannot remove a guest who was confirmed in the meantime.
+ */
+export async function organizerReleaseManualHold(registrationId: string): Promise<void> {
+  const { error } = await supabase.rpc("organizer_release_manual_hold", {
+    p_registration_id: registrationId,
+  });
+  if (error) throw error;
+}
+
 export async function getMyRegistrations(): Promise<(RegistrationRow & { events: EventRow })[]> {
   const userId = await getCurrentUserId();
   if (!userId) return [];

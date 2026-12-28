@@ -5,6 +5,7 @@ import {
   organizerConfirmRegistration,
   organizerDeclineRegistration,
   organizerEditManualParticipant,
+  organizerReleaseManualHold,
   organizerRemoveManualParticipant,
   organizerRemoveRegistration,
 } from "../lib/api";
@@ -121,6 +122,24 @@ export default function RosterManager({ eventId, capacity }: { eventId: string; 
     }
   }
 
+  /**
+   * A seat held for an entry without an account. Releasing is refused by
+   * the database once the entry is no longer awaiting confirmation, so the
+   * list is read again either way and shows what is true now.
+   */
+  async function handleRelease(row: RegistrationRow, rowName: string) {
+    if (!window.confirm(`釋出${rowName}的名額，讓下一位遞補？`)) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await organizerReleaseManualHold(row.id);
+    } catch {
+      setError("沒有釋出，請看更新後的名單。");
+    } finally {
+      await load();
+      setBusy(false);
+    }
+  }
   async function handleOnlineAction(
     row: RegistrationRow,
     action: (registrationId: string, idempotencyKey: string) => Promise<void>,
@@ -161,14 +180,11 @@ export default function RosterManager({ eventId, capacity }: { eventId: string; 
 
   return (
     <div className="roster-manager">
-      <p className="hint roster-manager__privacy">
-        這份名單只放參加者自己留下的聯絡方式。手機、Email 或 LINE 只有在對方願意提供時，才會出現在這裡。
-      </p>
 
       {error && <div className="banner banner--error" role="alert">{error}</div>}
 
       <div className="roster-stats" aria-label="參加者統計">
-        <div><span>會來的人</span><strong>{stats.total}{capacity ? ` / ${capacity}` : ""}</strong></div>
+        <div><span>出席人數</span><strong>{stats.total}{capacity ? ` / ${capacity}` : ""}</strong></div>
         <div><span>已答應</span><strong>{stats.confirmed}</strong></div>
         <div><span>等回覆</span><strong>{stats.pending}</strong></div>
         <div><span>邀請中</span><strong>{stats.invited}</strong></div>
@@ -176,17 +192,17 @@ export default function RosterManager({ eventId, capacity }: { eventId: string; 
       </div>
 
       <details className="roster-add" open>
-        <summary>替朋友留名</summary>
+        <summary>代填名單</summary>
         <form onSubmit={handleAdd} className="roster-add-form">
           <div className="field">
             <label htmlFor="roster-name">姓名</label>
-            <input id="roster-name" type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：王小明" />
+            <input id="roster-name" type="text" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
           <div className="field">
-            <label htmlFor="roster-contact">聯絡方式（對方願意提供時再填）</label>
-            <input id="roster-contact" type="text" value={contact} onChange={(e) => setContact(e.target.value)} placeholder="手機／Email／LINE" />
+            <label htmlFor="roster-contact">聯絡方式（選填）</label>
+            <input id="roster-contact" type="text" value={contact} onChange={(e) => setContact(e.target.value)} />
           </div>
-          <button type="submit" className="btn-secondary" disabled={busy}>把名字放上桌</button>
+          <button type="submit" className="btn-secondary" disabled={busy}>加入</button>
         </form>
       </details>
 
@@ -228,7 +244,14 @@ export default function RosterManager({ eventId, capacity }: { eventId: string; 
                         {MANUAL_STATUS_OPTIONS.map((status) => <option key={status} value={status}>{statusLabel(status)}</option>)}
                       </select>
                       <button type="button" className="btn-text" onClick={() => startEdit(row)}>編輯</button>
-                      <button type="button" className="btn-text" onClick={() => handleRemove(row)}>移除</button>
+                      {row.status === "pending_organizer_confirmation" ? (
+                        <>
+                          <button type="button" className="btn-secondary" onClick={() => handleStatusChange(row, "confirmed")} disabled={busy} aria-label={`確認${name_}`}>確認</button>
+                          <button type="button" className="btn-text" onClick={() => handleRelease(row, name_)} disabled={busy} aria-label={`釋出${name_}`}>釋出</button>
+                        </>
+                      ) : (
+                        <button type="button" className="btn-text" onClick={() => handleRemove(row)} disabled={busy} aria-label={`移除${name_}`}>移除</button>
+                      )}
                     </div>
                   )}
                   {!isManual && (

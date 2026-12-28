@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import {
   cancelEvent,
   cancelRegistration,
@@ -589,12 +589,16 @@ export default function EventPage() {
         <img src={resolveCoverImage(event)} alt="" width="1672" height="941" fetchPriority="high" />
         <div className="event-hero__veil" />
         <div className="event-hero__copy">
-          <p className="eyebrow">
-            {VISIBILITY_LABEL[event.visibility]}
-            {gatheringTypeLabel ? ` · ${gatheringTypeLabel}` : ""}
-          </p>
           <h1 id="event-title">{event.title}</h1>
-          <p>{event.summary || "相招來聚會"}</p>
+          {event.summary && <p>{event.summary}</p>}
+          {publicSummary?.showCapacity && publicSummary.registrationCount !== null && (
+            <p className="event-register__details" aria-label="出席人數">
+              <strong>{publicSummary.registrationCount} / {publicSummary.capacity}</strong> 人
+            </p>
+          )}
+          <p className="hint">
+            {[publicSummary?.organizerDisplayName && `${publicSummary.organizerDisplayName} 發起`, VISIBILITY_LABEL[event.visibility], gatheringTypeLabel].filter(Boolean).join("・")}
+          </p>
         </div>
       </section>
 
@@ -603,13 +607,6 @@ export default function EventPage() {
         {error && <div className="banner banner--error" role="alert">{error}</div>}
         {isCancelled && <div className="banner banner--error">此活動已由主辦人取消</div>}
 
-        <nav className="section-rail" aria-label="活動內容導覽">
-          <a href="#event-details">活動資訊</a>
-          {event.description && <a href="#event-description">活動說明</a>}
-          {event.payment_instructions && <a href="#event-payment">收款說明</a>}
-          <a href="#registration-title">報名</a>
-          {isOrganizerAdmin && <a href="#roster-title">誰會來</a>}
-        </nav>
 
         <section id="event-details" className="event-facts" aria-label="活動基本資料">
           <div className="event-fact event-fact--wide">
@@ -646,7 +643,7 @@ export default function EventPage() {
           {event.min_age && (
             <div className="event-fact">
               <span className="event-fact__label">年齡限制</span>
-              <strong>{event.min_age} 歲以上</strong>
+              <strong>{event.min_age} 歲以上（無法線上驗證年齡）</strong>
             </div>
           )}
         </section>
@@ -664,7 +661,6 @@ export default function EventPage() {
 
         {event.description && (
           <section id="event-description" className="event-section">
-            <p className="section-kicker">這場相聚</p>
             <h2>活動說明</h2>
             <div className="event-richtext"><SafeRichText html={event.description} /></div>
           </section>
@@ -672,7 +668,6 @@ export default function EventPage() {
 
         {event.payment_instructions && (
           <section id="event-payment" className="event-section event-section--quiet">
-            <p className="section-kicker">主人家的話</p>
             <h2>收款說明</h2>
             <div className="event-richtext"><SafeRichText html={event.payment_instructions} /></div>
             {/* 主辦人是這段文字的作者，不該看到「檢舉我自己」。 */}
@@ -691,48 +686,15 @@ export default function EventPage() {
         )}
 
         <section className="event-register" aria-labelledby="registration-title">
-          <div className="event-section__heading">
-            <div>
-              <p className="section-kicker">一起入席</p>
-              <h2 id="registration-title">報名</h2>
-            </div>
-            {isOrganizerAdmin && <span className="status-pill status-pill--confirmed">這場聚會的主人</span>}
-          </div>
-
-          {publicSummary && (
-            <div className="event-register__details" aria-label="報名說明">
-              {publicSummary.organizerDisplayName && <p>由 {publicSummary.organizerDisplayName} 發起</p>}
-              {publicSummary.showCapacity && publicSummary.registrationCount !== null && (
-                <p>已報名 {publicSummary.registrationCount} / {publicSummary.capacity}</p>
-              )}
-              {isGuestInvitation ? (
-                <>
-                  <p>不用註冊，直接用這個網址回覆出席狀態</p>
-                  <p>回到同一個網址，就能查看或修改自己的回覆。</p>
-                </>
-              ) : (
-                <>
-                  <p>用 LINE 登入即可，免密碼，約 30 秒</p>
-                  <p>
-                    報名後可回到本頁查看或取消（也可以從
-                    <Link to="/me/registrations" className="event-register__link">我的報名</Link>進入）。
-                  </p>
-                </>
-              )}
-            </div>
-          )}
-
-          {session && isOrganizerAdmin && (
-            <div className="banner banner--info event-admin-note">
-              這是你邀請大家相見的聚會。
-              {!isCancelled && (
+          <h2 id="registration-title">報名</h2>
+          {session && isOrganizerAdmin && !isCancelled && (
+            <div className="actions">
                 <>
                   <button type="button" className="btn-secondary" onClick={() => setShowInlineEditor((previous) => !previous)}>
                     {showInlineEditor ? "關閉編輯" : "編輯聚會"}
                   </button>
                   <button type="button" className="btn-text" onClick={handleCancelEvent} disabled={busy}>取消整場活動</button>
                 </>
-              )}
             </div>
           )}
 
@@ -760,7 +722,6 @@ export default function EventPage() {
               {session && fields.length > 0 && (
                 <div className="stack--tight">
                   <h3>報名資料</h3>
-                  <p className="hint">留下這場聚會想知道的事；標示「必填」的欄位不能留白。</p>
                   {fields.map((field) => (
                     <EventFieldInput key={field.id} field={field} value={answers[field.field_key]} onChange={(value) => setAnswers((previous) => ({ ...previous, [field.field_key]: value }))} />
                   ))}
@@ -771,27 +732,11 @@ export default function EventPage() {
           ) : <p className="hint">目前未開放報名</p>}
         </section>
 
-        <section className="event-contact" aria-labelledby="event-contact-title">
-          <div>
-            <p className="section-kicker">需要確認細節？</p>
-            <h2 id="event-contact-title">聯絡主辦人</h2>
-            {publicSummary?.organizerDisplayName && (
-              <p className="event-contact__organizer">這場活動由 {publicSummary.organizerDisplayName} 發起。</p>
-            )}
-            <p>
-              主辦人若有留下聯絡方式，會放在活動說明或收款說明裡；若頁面沒有提供，
-              可以聯絡聚場台灣並註明活動名稱，我們會協助確認活動資訊。
-            </p>
-          </div>
-          <a className="btn-secondary" href={`/contact/?event=${encodeURIComponent(event.slug)}`}>
-            聯絡聚場台灣
-          </a>
-        </section>
+        <a href={`/contact/?event=${encodeURIComponent(event.slug)}`}>聯絡聚場台灣</a>
 
         {session && isOrganizerAdmin && (
           <section id="roster-title" className="event-section roster-section">
-            <p className="section-kicker">這張桌子，誰會來</p>
-            <h2>一起來的人</h2>
+            <h2>名單</h2>
             {event.visibility === "private" && event.invite_only && (
               <>
                 <h3>共用邀請回覆</h3>
@@ -803,21 +748,6 @@ export default function EventPage() {
         )}
       </div>
 
-      {/* 底部只留一個動作。原本的「分享活動」與上方分享區重複，而「我要報名」
-          其實只是錨點，按下去只會捲到頁尾再出現另一顆按鈕——未登入時直接送去登入。 */}
-      <div className="mobile-action-dock" aria-label="活動快捷操作">
-        {isOrganizerAdmin ? (
-          <a href="#roster-title" className="btn-primary">看誰報名了</a>
-        ) : isGuestInvitation ? (
-          <a href="#registration-title" className="btn-primary">回覆出席狀態</a>
-        ) : session ? (
-          <a href="#registration-title" className="btn-primary">我要報名</a>
-        ) : (
-          <Link to={`/auth?redirect=${encodeURIComponent(`/e/${event.slug}`)}`} className="btn-primary">
-            我要報名
-          </Link>
-        )}
-      </div>
     </div>
   );
 }
