@@ -169,3 +169,30 @@ organizer 或 event 留在雲端。正式「免費、公開、不限額」預設
 - 每個可獨立驗收的 Gate 完成後，只 stage allowlist，提交後立即 push。
 - 不 stage `.vscode/`、`.wrangler/`、`asset-risk-archive/` 或與 app Gate 無關的網站圖片。
 - build PASS 不等於 CI／staging／production PASS；要分層記錄。
+
+## 2026-12-28 接在正式分支之後的資料庫修正（**未套用到雲端**）
+
+這四支接在 `20260824130743` 之後，全部 forward-only，不改任何既有資料列：
+
+| migration | 用途 |
+| --- | --- |
+| `20261228010000_event_fields_host_write_grant.sql` | 主辦新增報名問題時會撞上「permission denied for function」；補上名稱檢查函式的執行權限。 |
+| `20261228020000_register_for_event_answers.sql` | 帶答案的報名自 `20260805240000` 起一律 42702 失敗；改寫答案區塊，判定方式與表單一致（空白、必填、型別、選項）。其餘沿用 `20260814175513`。 |
+| `20261228030000_manual_waitlist_seat_held_for_host.sql` | 業主 2026-12-28 裁定：無帳號候補遞補時「先留位給主辦確認」，不自動算出席；新增 `organizer_release_manual_hold()` 專用釋出。主辦自己加入或改成已確認的名單，結果不變。 |
+| `20261228040000_event_headcounts.sql` | `event_headcounts()`：只回傳人數，供清單一次查多場；計算方式與 `event_capacity_usage()` 一致（含回覆出席的受邀者）。 |
+
+本機驗證（任一 PostgreSQL 16，不需要 Supabase）：
+
+```sh
+psql -f scripts/local-postgres-shim.sql
+for f in supabase/migrations/*.sql; do psql -v ON_ERROR_STOP=1 -f "$f"; done
+for f in verify-event-headcounts verify-review-fixes verify-answers-and-offers \
+         verify-answer-edge-cases verify-manual-removal-promotion verify-manual-seat-lifecycle; do
+  psql -f scripts/$f.sql
+done
+bash scripts/verify-seat-race.sh   # 會寫入再刪除，不可對正式庫執行
+```
+
+`scripts/verify-manual-roster-capacity.mjs` 會在交易內重新套用 `20260815060000`，因此它驗的是
+那一支 migration 當時的行為（無帳號候補直接確認），不是套用 `20261228030000` 之後的最終狀態。
+最終狀態以 `verify-manual-removal-promotion.sql` 與 `verify-manual-seat-lifecycle.sql` 為準。
