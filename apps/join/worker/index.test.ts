@@ -6,24 +6,18 @@ afterEach(() => {
 });
 
 describe("Worker asset response security headers", () => {
-  it("returns only safe fields for future public map events", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify([
-      {
-        slug: "event-20260817-qwq",
-        title: "泰山高中同學會",
-        starts_at: "2026-08-17T10:30:00.000Z",
-        ends_at: "2026-08-17T13:30:00.000Z",
-        location_name: "神牛燒肉建國店",
-        location_address: "台北市中山區建國北路二段88號",
-        capacity: 30,
-        organizer_id: "must-not-leak",
-      },
-    ]), { status: 200, headers: { "Content-Type": "application/json" } }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    const response = await worker.fetch(
-      new Request("https://gather.wedopr.com/app/api/public-events"),
-      {
+  const publicEvent = {
+    id: "11111111-1111-4111-8111-111111111111",
+    slug: "event-20260817-qwq",
+    title: "泰山高中同學會",
+    starts_at: "2026-08-17T10:30:00.000Z",
+    ends_at: "2026-08-17T13:30:00.000Z",
+    location_name: "神牛燒肉建國店",
+    location_address: "台北市中山區建國北路二段88號",
+    capacity: 30,
+    organizer_id: "must-not-leak",
+  };
+  const publicEventsEnv = {
         ASSETS: { fetch: async () => new Response("should not serve assets") },
         SUPABASE_URL: "https://project.supabase.co",
         SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test",
@@ -32,7 +26,20 @@ describe("Worker asset response security headers", () => {
         LINE_CHANNEL_SECRET: "test-channel-secret",
         LINE_CALLBACK_URL: "https://gather.wedopr.com/app/line/callback",
         APP_BASE_URL: "https://gather.wedopr.com/app",
-      },
+      };
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+  it("returns only safe fields plus the attendance count for public map events", async () => {
+    const fetchMock = vi.fn(async (url: string) =>
+      url.includes("/rpc/event_headcounts")
+        ? json([{ event_id: publicEvent.id, going: 12, waitlisted: 3 }])
+        : json([publicEvent]));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await worker.fetch(
+      new Request("https://gather.wedopr.com/app/api/public-events"),
+      publicEventsEnv,
     );
 
     expect(response.status).toBe(200);
@@ -45,15 +52,28 @@ describe("Worker asset response security headers", () => {
       location_name: "神牛燒肉建國店",
       location_address: "台北市中山區建國北路二段88號",
       capacity: 30,
+      going: 12,
     }]);
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining("select=slug%2Ctitle%2Cstarts_at%2Cends_at%2Clocation_name%2Clocation_address%2Ccapacity"),
-      expect.objectContaining({ headers: expect.objectContaining({ apikey: "sb_publishable_test" }) }),
+    const [eventsUrl, eventsInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(eventsUrl).toContain("status=eq.published");
+    expect(eventsUrl).toContain("visibility=eq.public");
+    expect(eventsUrl).toContain("ends_at=gte.");
+    expect(eventsInit.headers).toMatchObject({ apikey: "sb_publishable_test" });
+    const [, countsInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(countsInit.body))).toEqual({ p_event_ids: [publicEvent.id] });
+  });
+
+  it("still lists public events when the attendance count is unavailable", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      url.includes("/rpc/event_headcounts") ? json({ code: "PGRST202" }, 404) : json([publicEvent])));
+
+    const response = await worker.fetch(
+      new Request("https://gather.wedopr.com/app/api/public-events"),
+      publicEventsEnv,
     );
-    const requestedUrl = String(fetchMock.mock.calls[0][0]);
-    expect(requestedUrl).toContain("status=eq.published");
-    expect(requestedUrl).toContain("visibility=eq.public");
-    expect(requestedUrl).toContain("ends_at=gte.");
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject([{ slug: "event-20260817-qwq", going: null }]);
   });
 
   it("does not accept writes on the public map endpoint", async () => {
@@ -184,7 +204,7 @@ describe("Worker asset response security headers", () => {
     expect(await response.text()).toBe("asset body");
     expect(response.headers.get("X-Asset")).toBe("preserved");
     expect(response.headers.get("Content-Security-Policy")).toBe(
-      "default-src 'self'; connect-src 'self' https://anklbpkyesdmsubyfcna.supabase.co; frame-src https://www.google.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+      "default-src 'self'; connect-src 'self' https://anklbpkyesdmsubyfcna.supabase.co; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
     );
     expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");

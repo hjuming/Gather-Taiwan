@@ -10,58 +10,24 @@
 
 | Route | Role |
 | --- | --- |
-| `/` | Gather Taiwan 首頁，說明文化平台定位、相聚文化、Gatherings、Stories 與合作方向 |
-| `/gatherings` | 聚場地圖中層頁，看見不同季節、城市、食物與地方故事的聚場場景 |
-| `/neo-rechao` | Signature Gathering proposal page · 新熱炒運動 |
-| `/moonlight-bbq` | Gathering proposal page · 月光開烤燒肉聚會 |
-| `/contact` | 聯絡我們頁面，承接品牌、場地、食物、音樂、影像與地方故事合作訊息 |
+| `/` | 首頁：發起一場聚會、正在相招的公開聚會與出席人數 |
+| `/gatherings` | 聚場地圖：公開聚會與六種聚場主題 |
+| `/neo-rechao` | 新熱炒運動 |
+| `/moonlight-bbq` | 月光開烤 |
+| `/contact` | 聯絡表單 |
+| `/app/*` | 來聚一場：發起聚會、報名、統計出席人數（[`apps/join`](./apps/join/README.md)） |
 
-## Registration Application
-
-「來聚一場」報名系統於 [`apps/join`](./apps/join/README.md) 獨立開發，未來以
-`join.gather.wedopr.com` 作為獨立 deploy root，不覆寫本靜態文化主站。實作的
-產品真實來源與維運規則見：
-
-- [`apps/join/docs/SSOT.md`](./apps/join/docs/SSOT.md)
-- [`apps/join/docs/DEVELOPMENT.md`](./apps/join/docs/DEVELOPMENT.md)
-- [`apps/join/docs/MAINTENANCE.md`](./apps/join/docs/MAINTENANCE.md)
-
-目前已完成 P1-01 foundation 與 P1-02 canonical database schema；domain tables 在
-RLS policy 建立前仍維持 fail-closed。`apps/join` 的 LINE 登入、主辦建場、分享邀請與
-參加者報名仍在後續 Gate，請勿把目前已就緒的資料表誤認為可直接上線。
-
-## 2026-08-05 進度摘要（可直接接續）
-
-- 完成項目
-  - `apps/join`：P1-01-A/B 與 P1-02 已完成主要驗收，且有本機與雲端回讀資料。
-  - LINE 專屬 provider / OA / Messaging API / staging、production Login channels
-    已完成「同一 provider 建立」拓撲，並完成圖示上線（`512x512` 圖示）。
-  - join 站點 icons 已納入版本：`apps/join/public/favicon_io/*` 與
-    `apps/join/public/site.webmanifest`，`apps/join/index.html` 已加入 favicon 連結。
-  - `jose` 已安裝，並補齊 dev-auth 測試環境（`vite.config.ts` 為測試 node
-    environment；`security.test.tsx` 明確標註 jsdom）。
-  - P1-03（非 production dev auth harness）已完成正式驗收：typecheck/lint/test/
-    build/smoke 與 build:staging/smoke:staging 全綠，production build 靜態掃描
-    確認零 dev-auth 殘留。證據：`apps/join/docs/evidence/p1-03-green.md`。
-- 已知未完成/待續
-  - P1-03 harness 尚未接線真實 Cloudflare Access／`AUTH_RATE_LIMITER` binding，
-    未部署至任何環境；「多 sub 受 RLS」的資料庫端強制力留待 P1-04。
-  - P1-04 domain RLS policies 還未上線；目前完整 fail-closed。
-  - P1-06/P1-08 冪等與席次引擎尚未上線。
-  - LINE callback、token 驗證與真人 E2E 尚未完成（T-01b）。
-- 當前接力文件（優先看）
-  - `apps/join/docs/SSOT.md`
-  - `apps/join/docs/DEVELOPMENT.md`
-  - `apps/join/docs/MAINTENANCE.md`
-  - `implementation-control-log.md`
-  - `line-t01a-settings-record.md`
+靜態頁共用 `/site.css` 與 `/site.js`；`/app/*` 是獨立部署的 Cloudflare Worker，
+兩者使用同一組設計 token（由 `apps/join/scripts/design-tokens.test.ts` 檢查）。
+開發與驗證方式見 [`apps/join/docs/DEVELOPMENT.md`](./apps/join/docs/DEVELOPMENT.md)，
+產品規則見 [`apps/join/docs/SSOT.md`](./apps/join/docs/SSOT.md)。
 
 ## Content Boundary
 
 本網站目前為文化平台提案與合作溝通用途。
 
 - 不構成正式公告
-- 文化主站不直接提供報名；未來報名功能只由獨立 `apps/join` 產品提供
+- 文化主站不直接提供報名；報名只由 `apps/join`（`/app/*`）提供
 - 不提供票務
 - 不提供完整活動行事曆；聚場地圖僅顯示公開活動摘要
 - 不提供會員或付款功能

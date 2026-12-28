@@ -64,250 +64,39 @@
   }
 }
 </script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@500;700;900&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
-<style>
-  :root{--rice:#fbf6ea;--paper:#fffaf0;--ink:#1b1712;--charcoal:#262018;--muted:#6f6254;--soft:#e8ddca;--brick:#a33a2b;--brass:#b98b52;--green:#263b32;--line:rgba(27,23,18,.14);--line-dark:rgba(251,246,234,.18)}
-  *,*::before,*::after{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--rice);color:var(--ink);font-family:"Noto Sans TC",sans-serif;overflow-x:hidden}img{display:block;max-width:100%}a{color:inherit;text-decoration:none}:focus-visible{outline:2px solid var(--brick);outline-offset:4px}.wrap{width:min(1160px,calc(100% - 48px));margin:0 auto}
-  .nav{position:fixed;inset:0 0 auto;z-index:100;height:68px;background:rgba(251,246,234,.9);border-bottom:1px solid var(--line);backdrop-filter:blur(14px)}.nav-inner{height:100%;display:flex;align-items:center;justify-content:space-between;gap:24px}.brand{font-family:"Noto Serif TC",serif;font-size:18px;font-weight:900;line-height:1.05}.brand span{display:block;margin-top:3px;font-family:"Noto Sans TC",sans-serif;font-size:10px;font-weight:700;color:var(--brick);letter-spacing:.12em;text-transform:uppercase}.nav-links{display:flex;align-items:center;gap:20px}.nav-links a{font-size:13px;font-weight:800;color:rgba(27,23,18,.68)}.nav-links a:last-child{padding:10px 14px;border:1px solid var(--line);color:var(--ink);background:rgba(255,250,240,.72)}.nav-toggle{display:none;width:42px;height:42px;border:0;background:transparent;padding:0}.nav-toggle span{display:block;height:2px;margin:6px 0;background:var(--ink);transition:transform .25s ease,opacity .2s ease}.nav-toggle[aria-expanded="true"] span:nth-child(1){transform:translateY(8px) rotate(45deg)}.nav-toggle[aria-expanded="true"] span:nth-child(2){opacity:0}.nav-toggle[aria-expanded="true"] span:nth-child(3){transform:translateY(-8px) rotate(-45deg)}.drawer-note{display:none}
-  .eyebrow{font-size:11px;font-weight:900;letter-spacing:.16em;text-transform:uppercase;color:var(--brick)}.section{padding:92px 0}.section-title{margin:14px 0 0;font-family:"Noto Serif TC",serif;font-size:clamp(38px,5vw,76px);line-height:1.06;letter-spacing:0}.lead{margin:22px 0 0;max-width:780px;font-size:18px;line-height:2;color:var(--muted)}.quiet{font-size:14px;line-height:1.85;color:var(--muted)}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:14px 20px;border:1px solid transparent;font-size:13px;font-weight:900;letter-spacing:.03em;transition:transform .18s ease,background .18s ease,border-color .18s ease}.btn:hover{transform:translateY(-1px)}.btn-primary{background:var(--brick);color:var(--paper)}.btn-ghost{border-color:var(--line);background:rgba(255,250,240,.64)}
-  .hero{padding:68px 0 0;background:var(--charcoal);color:var(--paper)}.hero-grid{display:grid;grid-template-columns:.9fr 1.1fr;gap:54px;align-items:center;min-height:calc(100vh - 68px);padding:54px 0}.hero-grid>*{min-width:0}.hero-kicker{display:inline-flex;margin-bottom:24px;border:1px solid rgba(251,246,234,.32);padding:9px 13px;color:var(--brass);font-size:12px;font-weight:900}h1{margin:0;font-family:"Noto Serif TC",serif;font-size:clamp(58px,8vw,112px);line-height:.95;letter-spacing:0}.tagline{margin:18px 0 0;font-size:25px;line-height:1.42;font-weight:900;color:rgba(251,246,234,.88)}.hero-text{margin:24px 0 0;max-width:580px;font-size:17px;line-height:1.9;color:rgba(251,246,234,.74);overflow-wrap:anywhere;line-break:strict}.hero-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:30px}.hero-media{position:relative;overflow:hidden;margin:0;aspect-ratio:1/1;background:#000}.hero-media img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:brightness(.86) saturate(.94)}.hero-media figcaption{position:absolute;left:0;right:0;bottom:0;padding:24px;background:linear-gradient(to top,rgba(27,23,18,.86),transparent);color:rgba(251,246,234,.82)}
-  .route-ribbon{overflow:hidden;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--paper)}.route-ribbon-track{display:flex;width:max-content;animation:ribbonMove 30s linear infinite}.route-ribbon span{display:inline-flex;align-items:center;padding:13px 28px;font-size:13px;font-weight:900;color:var(--brick);white-space:nowrap}@keyframes ribbonMove{from{transform:translateX(0)}to{transform:translateX(-50%)}}@media (prefers-reduced-motion: reduce){.route-ribbon-track{animation:none;flex-wrap:wrap}}
-  .surface-card{position:relative;isolation:isolate;overflow:hidden;background:var(--paper)}.surface-card::before{content:"";position:absolute;inset:0;z-index:0;background-image:var(--surface-image);background-size:cover;background-position:center;filter:grayscale(.14) saturate(.58) blur(1.5px);opacity:var(--surface-opacity,.18);transform:scale(1.06);mix-blend-mode:multiply;pointer-events:none}.surface-card::after{content:"";position:absolute;inset:0;z-index:0;background:var(--surface-overlay,linear-gradient(145deg,rgba(255,250,240,.96),rgba(255,250,240,.88) 62%,rgba(232,221,202,.72)));pointer-events:none}.surface-card>*{position:relative;z-index:1}.intro-grid{display:grid;grid-template-columns:.8fr 1.2fr;gap:56px;align-items:end}.theme-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:38px}.theme-card{display:flex;flex-direction:column;justify-content:flex-end;aspect-ratio:1/1;min-height:0;padding:24px;border:1px solid var(--line);--surface-opacity:.24}.theme-copy{display:flex;flex:1;min-height:100%;flex-direction:column;justify-content:space-between;gap:22px}.theme-copy small{display:block;margin-bottom:10px;color:var(--brick);font-size:12px;font-weight:900}.theme-copy h2{margin:0;font-family:"Noto Serif TC",serif;font-size:30px;line-height:1.15}.tags{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}.tags span{padding:6px 9px;border:1px solid var(--line);background:rgba(255,250,240,.76);font-size:12px;font-weight:800;color:var(--muted)}
-  .public-events-section{padding-top:58px;padding-bottom:58px;background:#efe4d2}.public-events-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:30px}.public-events__status{grid-column:1 / -1;margin:0;padding:24px;border:1px dashed var(--line);color:var(--muted);text-align:center}.public-event-card{display:flex;flex-direction:column;gap:18px;min-height:260px;padding:24px;border:1px solid var(--line);background:var(--paper);transition:transform .18s ease,box-shadow .18s ease}.public-event-card:hover{transform:translateY(-2px);box-shadow:0 14px 30px rgba(27,23,18,.12)}.public-event-card:focus-visible{outline:2px solid var(--brick);outline-offset:4px}.public-event-card h3{margin:0;font-family:"Noto Serif TC",serif;font-size:28px;line-height:1.2}.public-event-card__meta{display:grid;gap:10px;margin:0}.public-event-card__meta div{display:grid;grid-template-columns:54px 1fr;gap:10px}.public-event-card__meta dt{color:var(--muted);font-size:12px;font-weight:900}.public-event-card__meta dd{margin:0;font-size:14px;line-height:1.55}.public-event-card__location{color:var(--brick);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}.public-event-card__cta{margin-top:auto;color:var(--brick);font-size:13px;font-weight:900}.public-events-actions{display:flex;justify-content:center;margin-top:26px}
-  .dark{background:var(--green);color:var(--paper)}.dark .section-title,.dark .lead{color:var(--paper)}.dark .quiet{color:rgba(251,246,234,.72)}.signal-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;margin-top:36px;background:var(--line-dark);border:1px solid var(--line-dark)}.signal{background:rgba(251,246,234,.05);padding:26px;min-height:190px}.signal b{display:block;margin-bottom:12px;color:var(--brass);font-family:"Noto Serif TC",serif;font-size:24px}.path-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;margin-top:38px}.path-card{display:flex;flex-direction:column;justify-content:space-between;gap:24px;min-height:300px;padding:30px;border:1px solid var(--line);--surface-opacity:.26;--surface-overlay:linear-gradient(145deg,rgba(255,250,240,.97),rgba(255,250,240,.9) 58%,rgba(232,221,202,.76))}.path-card h3{margin:0 0 12px;font-family:"Noto Serif TC",serif;font-size:34px;line-height:1.15}.status{display:inline-flex;width:max-content;margin-bottom:16px;padding:7px 10px;border:1px solid var(--line);background:rgba(255,250,240,.82);font-size:11px;font-weight:900;color:var(--brick)}.join{background:var(--brick);color:var(--paper);text-align:center}.join .section-title{color:var(--paper)}.join .lead{margin-left:auto;margin-right:auto;color:rgba(251,246,234,.78)}.footer-note{display:grid;grid-template-columns:.9fr 1.1fr;gap:54px}.note-list{border-top:1px solid var(--line)}.note-item{padding:22px 0;border-bottom:1px solid var(--line)}.note-item b{display:block;margin-bottom:8px;font-family:"Noto Serif TC",serif;font-size:20px}footer{padding:44px 0;background:var(--charcoal);color:rgba(251,246,234,.7)}.footer-inner{display:flex;justify-content:space-between;gap:24px;font-size:13px;line-height:1.7}.footer-inner a{color:var(--brass);font-weight:900}.mobile-sticky{display:none}
-  @media(max-width:900px){body.nav-open::before{content:"";position:fixed;inset:68px 0 0;z-index:70;background:rgba(27,23,18,.38);backdrop-filter:blur(2px)}.wrap{width:min(100% - 36px,640px)}.section{padding:66px 0}.nav-toggle{display:flex;flex:0 0 42px;position:relative;z-index:90;flex-direction:column;justify-content:center;margin-left:auto}.nav-links{position:fixed;inset:68px 0 auto auto;z-index:80;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:0;width:clamp(300px,75vw,420px);max-height:calc(100dvh - 84px);overflow:auto;padding:24px 28px 28px;background:#fbf6ea;border-left:1px solid rgba(27,23,18,.14);border-bottom:1px solid rgba(27,23,18,.14);box-shadow:-24px 24px 80px rgba(27,23,18,.32);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .18s ease,visibility .18s ease}.nav-links.open{opacity:1;visibility:visible;pointer-events:auto}.nav-links a{padding:18px 0;border-bottom:1px solid var(--line);font-size:16px;color:var(--ink)}.drawer-note{display:block;margin-top:18px;font-size:13px;line-height:1.7;color:var(--muted)}.hero-grid,.intro-grid,.footer-note{grid-template-columns:1fr;gap:34px;min-height:auto}.hero-grid{padding:46px 0 48px}h1{font-size:clamp(46px,15vw,68px)}.tagline{font-size:20px}.hero-text{width:100%;max-width:100%;overflow-wrap:break-word;word-break:normal;line-break:strict}.hero-media{aspect-ratio:16/9;min-height:0}.theme-grid,.signal-grid,.path-grid{grid-template-columns:1fr}.footer-inner{display:block}.footer-inner div+div{margin-top:16px}}
-  /* 底部浮動 CTA 只設計給手機寬度單手操作；iPad 寬度用一般頁尾與導覽即可，避免懸浮小按鈕條和版面不協調。 */
-  @media(max-width:640px){.mobile-sticky{position:fixed;left:50%;bottom:0;z-index:50;display:grid;grid-template-columns:1fr 1fr;gap:8px;width:calc(100vw - 24px);max-width:390px;padding:10px 0 calc(10px + env(safe-area-inset-bottom));background:rgba(38,32,24,.96);transform:translate(-50%,12px);opacity:0;pointer-events:none;transition:.18s}.mobile-sticky.is-visible{opacity:1;pointer-events:auto;transform:translate(-50%,0)}.mobile-sticky a{display:flex;align-items:center;justify-content:center;min-height:44px;font-size:13px;font-weight:900}.mobile-sticky a:first-child{background:var(--brick);color:var(--paper)}.mobile-sticky a:last-child{border:1px solid var(--line-dark);color:var(--paper)}body{padding-bottom:82px}}
-  @media (max-width:1366px), (pointer:coarse), (any-pointer:coarse){.nav-toggle{display:flex!important;flex:0 0 44px;position:relative;z-index:90;flex-direction:column;justify-content:center;margin-left:auto;min-width:44px;min-height:44px;touch-action:manipulation}.nav-links{position:fixed;inset:68px 0 auto auto;z-index:80;display:flex;flex-direction:column;align-items:stretch;gap:0;width:min(420px,calc(100vw - 24px));max-height:calc(100dvh - 84px);overflow:auto;padding:24px 28px 28px;background:#fbf6ea;border-left:1px solid rgba(27,23,18,.14);border-bottom:1px solid rgba(27,23,18,.14);box-shadow:-24px 24px 80px rgba(27,23,18,.32);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .18s ease,visibility .18s ease}.nav-links.open{opacity:1;visibility:visible;pointer-events:auto}.nav-links a{padding:18px 0;border-bottom:1px solid var(--line);font-size:16px;color:var(--ink)}.drawer-note{display:block;margin-top:18px;font-size:13px;line-height:1.7;color:var(--muted)}body.nav-open{overflow:hidden}}
-  @media (prefers-reduced-motion: reduce){.public-event-card{transition:none}}
-</style>
-<style>
-  @media (max-width:1366px), (pointer:coarse), (any-pointer:coarse){
-    body.nav-open{overflow:hidden}
-    .nav-toggle{display:flex!important;flex:0 0 44px;position:relative;z-index:90;flex-direction:column;justify-content:center;margin-left:auto;min-width:44px;min-height:44px;touch-action:manipulation}
-    .nav-links{position:fixed;inset:68px 0 auto auto;z-index:80;display:flex;flex-direction:column;align-items:stretch;gap:0;width:min(420px,calc(100vw - 24px));max-height:calc(100dvh - 84px);overflow:auto;padding:24px 28px 28px;background:#fbf6ea;border-left:1px solid rgba(27,23,18,.14);border-bottom:1px solid rgba(27,23,18,.14);box-shadow:-24px 24px 80px rgba(27,23,18,.32);opacity:0;visibility:hidden;pointer-events:none}
-    .nav-links.open{opacity:1;visibility:visible;pointer-events:auto}
-    .nav-links a{padding:18px 0;border-bottom:1px solid var(--line);font-size:16px;color:var(--ink)}
-    .drawer-note{display:block;margin-top:18px;font-size:13px;line-height:1.7;color:var(--muted)}
-  }
-</style>
-<style>
-  html[data-touch-nav] body.nav-open{overflow:hidden}
-  html[data-touch-nav] .nav-toggle{display:flex!important;flex:0 0 44px;position:relative;z-index:90;flex-direction:column;justify-content:center;margin-left:auto;min-width:44px;min-height:44px;touch-action:manipulation}
-  html[data-touch-nav] .nav-links{position:fixed;inset:68px 0 auto auto;z-index:80;display:flex;flex-direction:column;align-items:stretch;gap:0;width:min(420px,calc(100vw - 24px));max-height:calc(100dvh - 84px);overflow:auto;padding:24px 28px 28px;background:var(--paper);border-left:1px solid var(--line);border-bottom:1px solid var(--line);box-shadow:-24px 24px 80px rgba(27,23,18,.32);opacity:0;visibility:hidden;pointer-events:none}
-  html[data-touch-nav] .nav-links.open{opacity:1;visibility:visible;pointer-events:auto}
-  html[data-touch-nav] .nav-links a{padding:18px 0;border-bottom:1px solid var(--line);font-size:16px;color:var(--ink)}
-  html[data-touch-nav] .drawer-note{display:block;margin-top:18px;font-size:13px;line-height:1.7;color:var(--muted)}
-</style>
-<style>
-  /* 不依賴 JS 的備援：inline script 若因任何原因未執行，iOS 系 WebKit 仍會透過此特徵查詢維持可觸控導覽。 */
-  @supports (-webkit-touch-callout:none){
-    body.nav-open{overflow:hidden}
-    .nav-toggle{display:flex!important;flex:0 0 44px;position:relative;z-index:90;flex-direction:column;justify-content:center;margin-left:auto;min-width:44px;min-height:44px;touch-action:manipulation}
-    .nav-links{position:fixed;inset:68px 0 auto auto;z-index:80;display:flex;flex-direction:column;align-items:stretch;gap:0;width:min(420px,calc(100vw - 24px));max-height:calc(100dvh - 84px);overflow:auto;padding:24px 28px 28px;background:var(--paper);border-left:1px solid var(--line);border-bottom:1px solid var(--line);box-shadow:-24px 24px 80px rgba(27,23,18,.32);opacity:0;visibility:hidden;pointer-events:none}
-    .nav-links.open{opacity:1;visibility:visible;pointer-events:auto}
-    .nav-links a{padding:18px 0;border-bottom:1px solid var(--line);font-size:16px;color:var(--ink)}
-    .drawer-note{display:block;margin-top:18px;font-size:13px;line-height:1.7;color:var(--muted)}
-  }
-</style>
+<link rel="stylesheet" href="/site.css">
 </head>
 <body>
-<nav class="nav" aria-label="主要導覽">
-  <div class="wrap nav-inner">
-    <a class="brand" href="/">聚場台灣<span>Gather Taiwan</span></a>
-    <button class="nav-toggle" type="button" aria-label="開啟選單" aria-expanded="false" aria-controls="nav-links"><span></span><span></span><span></span></button>
-    <div class="nav-links" id="nav-links" aria-hidden="true">
-      <a href="/">回到首頁</a>
-      <a href="#themes">聚場場景</a>
-      <a href="#signals">相聚線索</a>
-      <a href="#open-events">公開活動</a>
-      <a href="#next">下一張桌</a>
-      <a href="/contact/">聯絡我們</a>
-      <a href="/app/events/new">發起一場聚會</a>
-      <a href="/app/auth">會員登入</a>
-      <p class="drawer-note">從熟悉的味道出發，慢慢走向更多城市與故事。</p>
-    </div>
-  </div>
-</nav>
-
-<main>
-  <section class="hero" id="hero">
-    <div class="wrap hero-grid">
-      <div>
-        <div class="hero-kicker">Gathering Map</div>
-        <h1>聚場地圖</h1>
-        <p class="tagline">一年四季，台灣都有相聚的理由。</p>
-        <p class="hero-text">有些聚會從一份早餐開始，有些從港邊晚餐、冬天鍋物、廟口補給桌開始。這張地圖收進幾種熟悉的味道，讓你看見台灣人如何在不同季節、城市與餐桌邊相遇。</p>
-        <div class="hero-actions">
-          <a class="btn btn-primary" href="#themes">看聚場場景</a>
-          <a class="btn btn-ghost" style="color:var(--ink);border-color:var(--paper);background:var(--paper)" href="/">回到首頁</a>
-        </div>
-      </div>
-      <figure class="hero-media">
-        <img src="/uploads/gatherings-og.jpg" width="1200" height="630" decoding="async" fetchpriority="high" alt="多人圍在台灣家常菜桌邊的聚場地圖氣氛影像">
-        <figcaption><strong style="font-family:'Noto Serif TC',serif">桌 / 季節 / 城市</strong><div class="quiet" style="color:rgba(251,246,234,.72);margin-top:6px">氣氛影像</div></figcaption>
-      </figure>
-  </div>
-
-</section>
-
-  <div class="route-ribbon" aria-label="聚場地圖主題路徑">
-    <div class="route-ribbon-track">
-      <span>島嶼早餐</span><span>港邊晚餐</span><span>月光開烤</span><span>新熱炒運動</span><span>冬季鍋物</span><span>廟會節氣</span><span>城市野餐</span><span>地方辦桌</span>
-      <span>島嶼早餐</span><span>港邊晚餐</span><span>月光開烤</span><span>新熱炒運動</span><span>冬季鍋物</span><span>廟會節氣</span><span>城市野餐</span><span>地方辦桌</span>
-    </div>
-  </div>
-
-  <section class="section public-events-section" id="open-events" aria-labelledby="open-events-title">
-    <div class="wrap">
-      <div class="intro-grid">
-        <div>
-          <div class="eyebrow">正在相招</div>
-          <h2 class="section-title" id="open-events-title">這些桌，<br>正在等人入席。</h2>
-        </div>
-        <p class="lead">聚場地圖也收進來聚一場裡公開、正在發生的聚會。只留下主題、時間、地點與人數，讓你先找到想去的那一桌。</p>
-      </div>
-      <div id="public-events-list" class="public-events-grid" data-state="loading" aria-live="polite">
-        <p class="public-events__status">正在找找最近有人相招的聚會…</p>
-      </div>
-      <div class="public-events-actions"><a class="btn btn-primary" href="/app/events/new">把一場相聚放上地圖</a></div>
-    </div>
+<header class="nav">
+  <a href="/" class="brand">聚場台灣</a>
+  <a href="/app/">我的聚會</a>
+</header>
+<main class="page">
+  <h1>聚場地圖</h1>
+  <a class="btn" href="/app/events/new">發起一場聚會</a>
+  <section id="public-events" hidden>
+    <h2>正在相招</h2>
+    <ul class="list"></ul>
   </section>
-
-  <section class="section" id="themes">
-    <div class="wrap">
-      <div class="intro-grid">
-        <div>
-          <div class="eyebrow">六種聚場</div>
-          <h2 class="section-title">從熟悉的味道，<br>打開一張地圖。</h2>
-        </div>
-        <p class="lead">早餐、港邊、燒肉、熱炒、鍋物與辦桌，都是台灣人約見面、坐下來、慢慢說話的方式。味道一出現，人就知道該往哪張桌靠近。</p>
-      </div>
-      <div class="theme-grid">
-        <article class="theme-card surface-card" style="--surface-image:url('/uploads/gather-story-market-morning-v1.jpg')" data-prism-v2="gatherings-market-morning-breakfast"><div class="theme-copy"><div><small>Market Morning</small><h2>島嶼早餐</h2><p class="quiet">早餐店鐵板、市場熟食、飯糰、蛋餅和第一杯冰奶茶。城市醒來時，很多人已經在同一張公共餐桌前相遇。</p><div class="tags"><span>清晨</span><span>市場</span><span>早餐店</span></div></div></div></article>
-        <article class="theme-card surface-card" style="--surface-image:url('/uploads/gather-story-harbor-dinner-v1.jpg')" data-prism-v2="gatherings-harbor-dinner-seafood-table"><div class="theme-copy"><div><small>Harbor Dinner</small><h2>港邊晚餐</h2><p class="quiet">海風、濕地板反光、魚籃、港燈和一桌能坐久一點的菜。港邊適合把城市的邊界變成晚餐。</p><div class="tags"><span>夜晚</span><span>港邊</span><span>海鮮桌</span></div></div></div></article>
-        <article class="theme-card surface-card" style="--surface-image:url('/uploads/gather-moonlight-charcoal-v1.jpg')" data-prism-v2="gatherings-grill-gathering-table"><div class="theme-copy"><div><small>Grill Gathering</small><h2>月光開烤</h2><p class="quiet">從燒肉店、串燒店、日式居酒屋到韓式烤肉，月光開烤把烤物、分享與桌邊聊天放在同一個聚會場景裡。中秋只是其中一種相招的理由。</p><div class="tags"><span>燒肉店</span><span>串燒</span><span>居酒屋・韓式烤肉</span></div></div><a class="btn btn-primary" href="/moonlight-bbq/">看月光開烤</a></div></article>
-        <article class="theme-card surface-card" style="--surface-image:url('/uploads/gather-neo-rechao-cheers-v1.jpg')" data-prism-v2="gatherings-city-night-rechao-table"><div class="theme-copy"><div><small>City Night</small><h2>新熱炒運動</h2><p class="quiet">鍋氣、杯盤聲和下班後的朋友，是台灣城市夜晚最自然的相聚方式。</p><div class="tags"><span>夜晚</span><span>熱炒</span><span>音樂與聲音</span></div></div><a class="btn btn-primary" href="/neo-rechao/">看新熱炒</a></div></article>
-        <article class="theme-card surface-card" style="--surface-image:url('/uploads/gather-winter-table-v1.jpg')" data-prism-v2="gatherings-winter-hot-pot-sweet-soup"><div class="theme-copy"><div><small>Winter Table</small><h2>冬季鍋物</h2><p class="quiet">羊肉爐、薑母鴨、火鍋、湯圓。冬天的聚場有熱氣，也有把一年收束在桌邊的安定感。</p><div class="tags"><span>冬天</span><span>鍋物</span><span>慢慢坐</span></div></div></div></article>
-        <article class="theme-card surface-card" style="--surface-image:url('/uploads/gather-story-local-banquet-v1.jpg')" data-prism-v2="gatherings-local-banquet-serving-hands"><div class="theme-copy"><div><small>Local Banquet</small><h2>地方辦桌</h2><p class="quiet">紅布、轉盤、上菜手和摺疊椅，讓地方知道誰和誰有關係，也讓一場聚會有了共同記憶。</p><div class="tags"><span>地方</span><span>辦桌</span><span>故事採集</span></div></div></div></article>
-      </div>
-    </div>
-  </section>
-
-  <section class="section dark" id="signals">
-    <div class="wrap">
-      <div class="eyebrow" style="color:var(--brass)">我們在找什麼</div>
-      <h2 class="section-title">我們找的是，<br>人真的會約在那裡見面的地方。</h2>
-      <p class="lead">一個適合聚場的題目，通常會同時有桌、有味道、有地方動線，也有能一起完成這件事的人。</p>
-      <div class="signal-grid">
-        <div class="signal"><b>誰會相招</b><p class="quiet">朋友、家人、熟客、地方社群，先知道誰會自然出現在桌邊。</p></div>
-        <div class="signal"><b>吃什麼</b><p class="quiet">能分食、能等待、能聊天的食物，會讓一場聚會自己長出時間。</p></div>
-        <div class="signal"><b>在哪裡</b><p class="quiet">市場、港邊、河濱、老街、文化園區，各有自己的聲音和光線。</p></div>
-        <div class="signal"><b>誰一起做</b><p class="quiet">店家、場地方、食材、清潔循環、音樂人、攝影師和地方故事採集者。</p></div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" id="next" style="background:var(--soft)">
-    <div class="wrap">
-      <div class="eyebrow">正在成形</div>
-      <h2 class="section-title">兩條路已經先走出去。</h2>
-      <p class="lead">目前先開出兩條路：燒肉聚會的月光開烤，和城市夜晚的新熱炒運動。其他主題會隨著城市與合作故事陸續展開。</p>
-      <div class="path-grid">
-        <article class="path-card surface-card" style="--surface-image:url('/uploads/gather-moonlight-charcoal-v1.jpg')"><div><span class="status">燒肉聚會</span><h3>月光開烤</h3><p class="quiet">把燒肉店、串燒店、日式居酒屋與韓式烤肉，都放進一張可以一起坐下的城市餐桌。</p></div><a class="btn btn-primary" href="/moonlight-bbq/">深入月光開烤</a></article>
-        <article class="path-card surface-card" style="--surface-image:url('/uploads/gather-neo-rechao-cheers-v1.jpg')"><div><span class="status">城市夜晚</span><h3>新熱炒運動</h3><p class="quiet">把熱炒桌上的人情味、鍋氣與朋友聲音，整理成台灣夜晚的相聚故事。</p></div><a class="btn btn-primary" href="/neo-rechao/">深入新熱炒</a></article>
-      </div>
-    </div>
-  </section>
-
-  <section class="section join" id="join">
-    <div class="wrap">
-      <div class="eyebrow" style="color:rgba(251,246,234,.72)">一起加入</div>
-      <h2 class="section-title">你可以從一個主題、一座城市、<br>或一張桌開始加入。</h2>
-      <p class="lead">如果你有地方故事、食物、場域、影像、音樂或品牌想法，我們可以一起把它變成下一場有人願意坐下、參與、記住的聚場。</p>
-      <div class="hero-actions" style="justify-content:center"><a class="btn" style="background:var(--paper);color:var(--brick)" href="/contact/">洽談聚場合作</a><a class="btn btn-ghost" style="background:var(--charcoal);color:var(--paper);border-color:var(--charcoal)" href="/">回到聚場台灣</a></div>
-    </div>
-  </section>
-
-  <section class="section" id="notes">
-    <div class="wrap footer-note">
-      <div><div class="eyebrow">開始之前</div><h2 class="section-title">這張地圖還會繼續長大。</h2></div>
-      <div class="note-list"><div class="note-item"><b>怎麼開始</b><p class="quiet">下一次公開邀請、地點與參與方式，會在準備好後分享。</p></div><div class="note-item"><b>圖片說明</b><p class="quiet">頁面圖片用來傳達相聚氛圍，實際內容以後續公開資訊為準。</p></div></div>
-    </div>
+  <section>
+    <h2>六種聚場</h2>
+    <ul class="list">
+      <li class="item"><span><strong>島嶼早餐</strong><span class="muted">早餐店鐵板、市場熟食、飯糰、蛋餅和第一杯冰奶茶。</span></span></li>
+      <li class="item"><span><strong>港邊晚餐</strong><span class="muted">海風、魚籃、港燈和一桌能坐久一點的菜。</span></span></li>
+      <li><a class="item" href="/moonlight-bbq/"><span><strong>月光開烤</strong><span class="muted">燒肉店、串燒店、日式居酒屋到韓式烤肉。</span></span></a></li>
+      <li><a class="item" href="/neo-rechao/"><span><strong>新熱炒運動</strong><span class="muted">鍋氣、杯盤聲和下班後的朋友。</span></span></a></li>
+      <li class="item"><span><strong>冬季鍋物</strong><span class="muted">羊肉爐、薑母鴨、火鍋、湯圓。</span></span></li>
+      <li class="item"><span><strong>地方辦桌</strong><span class="muted">紅布、轉盤、上菜手和摺疊椅。</span></span></li>
+    </ul>
   </section>
 </main>
-
-<footer>
-  <div class="wrap footer-inner">
-    <div><strong>聚場台灣 Gather Taiwan</strong><br>相招，聚一場。</div>
-    <div><a href="/">首頁</a> · <a href="/moonlight-bbq/">月光開烤</a> · <a href="/neo-rechao/">新熱炒運動</a> · <a href="/app/auth">會員登入</a><br>Gather Taiwan 是一個台灣相聚文化平台。<br>© 2026 Gather Taiwan. <a href="https://www.wedopr.com/">WEDO International Marketing Group.</a></div>
-  </div>
+<footer class="footer">
+  <a href="/gatherings/">聚場地圖</a>
+  <a href="/neo-rechao/">新熱炒運動</a>
+  <a href="/moonlight-bbq/">月光開烤</a>
+  <a href="/contact/">聯絡我們</a>
+  <span>© 2026 Gather Taiwan. <a href="https://www.wedopr.com/">WEDO International Marketing Group.</a></span>
 </footer>
-
-<div class="mobile-sticky" id="mobile-sticky"><a href="#themes">聚場場景</a><a href="/contact/">聯絡我們</a></div>
-<script>
-  const toggle = document.querySelector(".nav-toggle");
-  const links = document.querySelector("#nav-links");
-  const sticky = document.querySelector("#mobile-sticky");
-  const setNavOpen = (open) => { links?.classList.toggle("open", open); document.body.classList.toggle("nav-open", open); toggle?.setAttribute("aria-expanded", String(open)); toggle?.setAttribute("aria-label", open ? "關閉選單" : "開啟選單"); links?.setAttribute("aria-hidden", String(!open)); };
-  const closeNav = () => setNavOpen(false);
-  toggle?.addEventListener("click", () => { setNavOpen(!links?.classList.contains("open")); });
-  links?.querySelectorAll("a").forEach((link) => { link.addEventListener("click", closeNav); });
-  document.addEventListener("pointerdown", (event) => { if (!document.body.classList.contains("nav-open")) return; if (links?.contains(event.target) || toggle?.contains(event.target)) return; closeNav(); });
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeNav(); });
-  const syncSticky = () => { if (!sticky) return; sticky.classList.toggle("is-visible", window.innerWidth <= 640 && window.scrollY > 560); };
-  syncSticky(); window.addEventListener("scroll", syncSticky, { passive: true }); window.addEventListener("resize", syncSticky);
-  const publicEventsList = document.querySelector("#public-events-list");
-  const formatEventTime = (startsAt, endsAt) => {
-    const startOptions = { timeZone: "Asia/Taipei", year: "numeric", month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
-    const endOptions = { timeZone: "Asia/Taipei", hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
-    const start = new Intl.DateTimeFormat("zh-TW", startOptions).format(new Date(startsAt));
-    const end = new Intl.DateTimeFormat("zh-TW", endOptions).format(new Date(endsAt));
-    return `${start}–${end}`;
-  };
-  const renderPublicEvents = (events) => {
-    if (!publicEventsList) return;
-    publicEventsList.replaceChildren();
-    if (!events.length) {
-      const empty = document.createElement("p");
-      empty.className = "public-events__status";
-      empty.textContent = "目前還沒有公開的聚會，下一張桌等你來開。";
-      publicEventsList.append(empty);
-      return;
-    }
-    events.forEach((event) => {
-      const card = document.createElement("a");
-      card.className = "public-event-card";
-      card.href = `/app/e/${encodeURIComponent(event.slug)}`;
-      const label = document.createElement("span");
-      label.className = "status";
-      label.textContent = "公開活動";
-      const title = document.createElement("h3");
-      title.textContent = event.title;
-      const meta = document.createElement("dl");
-      meta.className = "public-event-card__meta";
-      [["時間", formatEventTime(event.starts_at, event.ends_at)], ["地點", event.location_name || "地點待公布"], ["人數", event.capacity ? `${event.capacity} 人` : "不限人數"]].forEach(([key, value]) => {
-        const row = document.createElement("div");
-        const dt = document.createElement("dt");
-        dt.textContent = key;
-        const dd = document.createElement("dd");
-        dd.textContent = value;
-        row.append(dt, dd);
-        meta.append(row);
-      });
-      const cta = document.createElement("span");
-      cta.className = "public-event-card__cta";
-      cta.textContent = "查看這場聚會 →";
-      card.append(label, title, meta, cta);
-      publicEventsList.append(card);
-    });
-  };
-  fetch("/app/api/public-events", { headers: { Accept: "application/json" } })
-    .then((response) => { if (!response.ok) throw new Error("public-events-unavailable"); return response.json(); })
-    .then(renderPublicEvents)
-    .catch(() => { if (publicEventsList) { publicEventsList.replaceChildren(); const error = document.createElement("p"); error.className = "public-events__status"; error.textContent = "公開活動清單暫時讀不到，請稍後再試。"; publicEventsList.append(error); } });
-</script>
+<script src="/site.js" defer></script>
 </body>
 </html>

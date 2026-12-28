@@ -1,31 +1,34 @@
-import { BrowserRouter, Route, Routes } from "react-router-dom";
-import TopNav from "./components/TopNav";
+import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom";
+import { useSession } from "./lib/session";
 import HomePage from "./pages/HomePage";
 import AuthPage from "./pages/AuthPage";
 import EventCreatePage from "./pages/EventCreatePage";
 import EventPage from "./pages/EventPage";
-import MyRegistrationsPage from "./pages/MyRegistrationsPage";
-import MyHostedEventsPage from "./pages/MyHostedEventsPage";
 import LineAuthCompletePage from "./pages/LineAuthCompletePage";
-import SiteFooter from "./components/SiteFooter";
 
 export default function App() {
+  const { session, loading } = useSession();
+
   return (
     <BrowserRouter basename={import.meta.env.BASE_URL}>
-      <a className="skip-link" href="#main-content">跳到主要內容</a>
-      <TopNav />
-      <main id="main-content">
+      <header className="nav">
+        <a href="/" className="brand">聚場台灣</a>
+        {!loading && (session ? <Link to="/">我的聚會</Link> : <Link to="/auth">登入</Link>)}
+      </header>
+      <main className="page">
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/auth" element={<AuthPage />} />
           <Route path="/auth/line/complete" element={<LineAuthCompletePage />} />
           <Route path="/events/new" element={<EventCreatePage />} />
           <Route path="/e/:slug" element={<EventPage />} />
-          <Route path="/me/registrations" element={<MyRegistrationsPage />} />
-          <Route path="/me/hosting" element={<MyHostedEventsPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
-      <SiteFooter />
+      <footer className="footer">
+        <a href="/gatherings/">聚場地圖</a>
+        <a href="/contact/">聯絡我們</a>
+      </footer>
     </BrowserRouter>
   );
 }

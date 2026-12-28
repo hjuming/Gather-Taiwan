@@ -15,3 +15,6 @@
 /*.html
   Cache-Control: public, max-age=3600
   X-Robots-Tag: index, follow
+
+/site.css
+  Cache-Control: public, max-age=3600

@@ -1,403 +1,144 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { createEvent, createOrganizer, getMyOrganizers, type OrganizerMembership } from "../lib/api";
-import { useSession } from "../lib/useSession";
-import { createEventSlug, createSlug } from "../lib/slug";
-import { getGoogleMapsEmbedUrl } from "../lib/event-links";
-import DateTimeField from "../components/DateTimeField";
-import {
-  dateTimePartsToTaipeiIso,
-  dateTimePartsToTimestamp,
-  getDefaultEventDateTime,
-  isValidTime,
-  type DateTimeParts,
-} from "../lib/date-time";
+import { createEvent } from "../lib/api";
+import { useAction } from "../lib/async";
+import { addDays, defaultEventDate, taipeiToIso } from "../lib/format";
+import { createEventSlug } from "../lib/slug";
+import { useRequireSession } from "../lib/useRequireSession";
+
+const TIMES = Array.from({ length: 96 }, (_, index) => {
+  const hour = String(Math.floor(index / 4)).padStart(2, "0");
+  const minute = String((index % 4) * 15).padStart(2, "0");
+  return `${hour}:${minute}`;
+});
+
+function wholeNumber(value: string): number | null {
+  return /^\d+$/.test(value) ? Number(value) : null;
+}
 
 export default function EventCreatePage() {
-  const { session, loading } = useSession();
+  const session = useRequireSession();
   const navigate = useNavigate();
-
-  const [organizers, setOrganizers] = useState<OrganizerMembership[]>([]);
-  const [organizerId, setOrganizerId] = useState("");
-  const [newOrganizerName, setNewOrganizerName] = useState("");
-  const [creatingOrganizer, setCreatingOrganizer] = useState(false);
+  const { pending, error, run } = useAction();
 
   const [title, setTitle] = useState("");
-  const [summary, setSummary] = useState("");
-  const [description, setDescription] = useState("");
-  const [visibility, setVisibility] = useState<"public" | "unlisted" | "private">("public");
-  const [confirmationMode, setConfirmationMode] = useState<"instant" | "organizer_confirmed">("instant");
-  const [startsAt, setStartsAt] = useState<DateTimeParts>(() => getDefaultEventDateTime().startsAt);
-  const [endsAt, setEndsAt] = useState<DateTimeParts>(() => getDefaultEventDateTime().endsAt);
+  const [date, setDate] = useState(defaultEventDate);
+  const [start, setStart] = useState("18:30");
+  const [end, setEnd] = useState("21:30");
   const [locationName, setLocationName] = useState("");
   const [locationAddress, setLocationAddress] = useState("");
-  const [hasCapacity, setHasCapacity] = useState(true);
-  const [capacity, setCapacity] = useState(20);
-  const [feeAmountInput, setFeeAmountInput] = useState("0");
+  const [capacity, setCapacity] = useState("");
+  const [fee, setFee] = useState("");
   const [paymentInstructions, setPaymentInstructions] = useState("");
-  const [hasMinAge, setHasMinAge] = useState(false);
-  const [minAge, setMinAge] = useState(18);
-  const [inviteOnly, setInviteOnly] = useState(false);
+  const [description, setDescription] = useState("");
+  const [listed, setListed] = useState(false);
 
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  if (!session) return null;
 
-  useEffect(() => {
-    if (!session) return;
-    getMyOrganizers()
-      .then((rows) => {
-        setOrganizers(rows);
-        if (rows.length > 0) setOrganizerId(rows[0].organizer_id);
-      })
-      .catch((err) => setError(err instanceof Error ? err.message : "讀取主辦身份失敗"));
-  }, [session]);
-
-  useEffect(() => {
-    if (!loading && !session) {
-      navigate(`/auth?redirect=${encodeURIComponent("/events/new")}`, { replace: true });
-    }
-  }, [loading, session, navigate]);
-
-  if (loading || !session) return null;
-
-  async function handleCreateOrganizer(event: FormEvent) {
+  function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    setError(null);
-    if (!newOrganizerName.trim()) {
-      setError("請輸入主辦名稱");
-      return;
-    }
-    setCreatingOrganizer(true);
-    try {
-      const slug = createSlug(newOrganizerName, "organizer", 63);
-      const id = await createOrganizer(slug, newOrganizerName.trim());
-      const rows = await getMyOrganizers();
-      setOrganizers(rows);
-      setOrganizerId(id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "建立主辦身份失敗");
-    } finally {
-      setCreatingOrganizer(false);
-    }
-  }
+    const feeAmount = wholeNumber(fee) ?? 0;
+    // An end time at or before the start means the gathering runs past midnight.
+    const endDate = end > start ? date : addDays(date, 1);
+    const slug = createEventSlug(title, date, 95);
 
-  async function handleSubmit(event: FormEvent) {
-    event.preventDefault();
-    setError(null);
-
-    if (!organizerId) {
-      setError("請先建立或選擇主辦身份");
-      return;
-    }
-    if (!title.trim()) {
-      setError("請輸入活動名稱");
-      return;
-    }
-    if (!locationName.trim()) {
-      setError("請輸入地點名稱");
-      return;
-    }
-    if (!isValidTime(startsAt.time) || !isValidTime(endsAt.time)) {
-      setError("請選擇有效的 24 小時制時間");
-      return;
-    }
-    if (dateTimePartsToTimestamp(startsAt) >= dateTimePartsToTimestamp(endsAt)) {
-      setError("結束時間必須晚於開始時間");
-      return;
-    }
-
-    const feeAmount = feeAmountInput === "" ? 0 : Number(feeAmountInput);
-    if (!Number.isSafeInteger(feeAmount) || feeAmount < 0) {
-      setError("費用請填寫 0 或正整數");
-      return;
-    }
-
-    setBusy(true);
-    try {
-      const slug = createEventSlug(title, startsAt.date, 95);
-      const event_ = await createEvent({
-        organizerId,
+    void run("建立失敗，請再試一次。", async () => {
+      await createEvent(
+        {
+          title: title.trim(),
+          description: description.trim(),
+          startsAt: taipeiToIso(date, start),
+          endsAt: taipeiToIso(endDate, end),
+          locationName: locationName.trim(),
+          locationAddress: locationAddress.trim(),
+          capacity: wholeNumber(capacity),
+          feeAmount,
+          paymentInstructions: feeAmount > 0 ? paymentInstructions.trim() : "",
+          listed,
+        },
         slug,
-        title: title.trim(),
-        summary: summary.trim(),
-        description: description.trim(),
-        visibility,
-        confirmationMode,
-        timezone: "Asia/Taipei",
-        startsAt: dateTimePartsToTaipeiIso(startsAt),
-        endsAt: dateTimePartsToTaipeiIso(endsAt),
-        locationName: locationName.trim(),
-        locationAddress: locationAddress.trim(),
-        capacity: hasCapacity ? capacity : null,
-        feeAmount,
-        paymentInstructions: paymentInstructions.trim(),
-        minAge: hasMinAge ? minAge : null,
-        inviteOnly,
-      });
-      navigate(`/e/${event_.slug}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "建立活動失敗");
-    } finally {
-      setBusy(false);
-    }
+      );
+      navigate(`/e/${slug}`);
+    });
   }
-
-  if (organizers.length === 0) {
-    return (
-      <div className="page">
-        <p className="eyebrow">先留下一個名字</p>
-        <h1>這場聚會，由誰發起？</h1>
-        <p style={{ color: "var(--muted)" }}>留下一個大家認得的名字，之後每一次相約，都可以沿用。</p>
-        {error && <div className="banner banner--error">{error}</div>}
-        <form className="stack card" onSubmit={handleCreateOrganizer}>
-          <div className="field">
-            <label htmlFor="organizerName">主辦名稱</label>
-            <input
-              id="organizerName"
-              type="text"
-              value={newOrganizerName}
-              onChange={(event) => setNewOrganizerName(event.target.value)}
-              placeholder="例如：來聚一場 EiMBA 讀書會"
-              required
-            />
-          </div>
-          <div className="actions">
-            <button type="submit" className="btn-primary" disabled={creatingOrganizer}>
-              {creatingOrganizer ? "準備中…" : "留下這個名字"}
-            </button>
-          </div>
-        </form>
-      </div>
-    );
-  }
-
-  const mapEmbedUrl = getGoogleMapsEmbedUrl({ location_name: locationName, location_address: locationAddress });
 
   return (
-    <div className="page page--wide create-page">
-      <header className="create-header">
-        <div>
-          <p className="eyebrow">準備一場聚會</p>
-          <h1>{title.trim() || "新的聚會"}</h1>
-          <p>有些台灣記憶，是從一張桌開始的。先把想見的人，約在同一個時間與地點。</p>
-        </div>
-        <span className="create-header__date">台北時間<br /><strong>24 小時制</strong></span>
-      </header>
+    <form className="stack" onSubmit={handleSubmit}>
+      <h1>發起一場聚會</h1>
 
-      <nav className="section-rail create-section-rail" aria-label="建立活動步驟">
-        <a href="#create-basics">相聚內容</a>
-        <a href="#create-time">見面時間</a>
-        <a href="#create-access">誰可以來</a>
-        <a href="#create-fee">到場方式</a>
-      </nav>
+      <label className="field">
+        名稱
+        <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={80} />
+      </label>
 
-      {error && (
-        <div className="banner banner--error" role="alert">
-          {error}
-        </div>
+      <div className="row">
+        <label className="field field--grow">
+          日期
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+        </label>
+        <label className="field">
+          開始
+          <select value={start} onChange={(e) => setStart(e.target.value)}>
+            {TIMES.map((time) => <option key={time}>{time}</option>)}
+          </select>
+        </label>
+        <label className="field">
+          結束
+          <select value={end} onChange={(e) => setEnd(e.target.value)}>
+            {TIMES.map((time) => <option key={time}>{time}</option>)}
+          </select>
+        </label>
+      </div>
+
+      <label className="field">
+        地點
+        <input type="text" value={locationName} onChange={(e) => setLocationName(e.target.value)} required />
+      </label>
+      <label className="field">
+        地址（選填）
+        <input type="text" value={locationAddress} onChange={(e) => setLocationAddress(e.target.value)} />
+      </label>
+
+      <div className="row">
+        <label className="field field--grow">
+          人數上限（選填）
+          <input
+            type="text"
+            inputMode="numeric"
+            value={capacity}
+            onChange={(e) => setCapacity(e.target.value.replace(/\D/g, "").replace(/^0+/, ""))}
+          />
+        </label>
+        <label className="field field--grow">
+          每人費用 NT$（選填）
+          <input
+            type="text"
+            inputMode="numeric"
+            value={fee}
+            onChange={(e) => setFee(e.target.value.replace(/\D/g, "").replace(/^0+/, ""))}
+          />
+        </label>
+      </div>
+
+      {fee !== "" && (
+        <label className="field">
+          付款方式
+          <textarea value={paymentInstructions} onChange={(e) => setPaymentInstructions(e.target.value)} rows={2} />
+        </label>
       )}
 
-      <form className="create-form" onSubmit={handleSubmit}>
-        <div className="create-form__main stack">
-        {organizers.length > 1 && (
-          <div className="field">
-            <label htmlFor="organizer">這場聚會的名字</label>
-            <select id="organizer" value={organizerId} onChange={(event) => setOrganizerId(event.target.value)}>
-              {organizers.map((o) => (
-                <option key={o.organizer_id} value={o.organizer_id}>
-                  {o.organizers.display_name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
+      <label className="field">
+        說明（選填）
+        <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} />
+      </label>
 
-        <section id="create-basics" className="card stack form-section">
-          <h2>聚會主題與場景</h2>
-          <div className="field">
-            <label htmlFor="title">活動名稱</label>
-            <input id="title" type="text" value={title} onChange={(event) => setTitle(event.target.value)} required />
-          </div>
-          <div className="field">
-            <label htmlFor="summary">一句話簡介</label>
-            <input id="summary" type="text" value={summary} onChange={(event) => setSummary(event.target.value)} />
-          </div>
-          <div className="field">
-            <label htmlFor="description">活動說明</label>
-            <textarea
-              id="description"
-              value={description}
-              onChange={(event) => setDescription(event.target.value)}
-              placeholder="活動內容、注意事項…"
-            />
-          </div>
-          <div className="row">
-            <div className="field">
-              <label htmlFor="locationName">地點名稱</label>
-              <input
-                id="locationName"
-                type="text"
-                value={locationName}
-                onChange={(event) => setLocationName(event.target.value)}
-                placeholder="例如：金色三麥 美麗華店"
-                required
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="locationAddress">地址</label>
-              <input
-                id="locationAddress"
-                type="text"
-                value={locationAddress}
-                onChange={(event) => setLocationAddress(event.target.value)}
-              />
-            </div>
-          </div>
-        </section>
+      <label className="check">
+        <input type="checkbox" checked={listed} onChange={(e) => setListed(e.target.checked)} />
+        公開在聚場地圖
+      </label>
 
-        <section id="create-time" className="card stack form-section">
-          <h2>什麼時候見面</h2>
-          <p className="hint">台北時間，使用 24 小時制。預設為當日 18:30–21:30。</p>
-          <DateTimeField id="startsAt" label="開始時間" value={startsAt} onChange={setStartsAt} />
-          <DateTimeField id="endsAt" label="結束時間" value={endsAt} onChange={setEndsAt} />
-        </section>
-
-        <section id="create-access" className="card stack form-section">
-          <h2>誰可以來</h2>
-          <div className="field">
-            <label htmlFor="visibility">公開範圍</label>
-            <select
-              id="visibility"
-              value={visibility}
-              onChange={(event) => setVisibility(event.target.value as typeof visibility)}
-            >
-              <option value="public">公開（任何人可搜尋到）</option>
-              <option value="unlisted">不公開列表（有連結才能看到）</option>
-              <option value="private">私密（僅受邀者可看到）</option>
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor="confirmationMode">確認方式</label>
-            <select
-              id="confirmationMode"
-              value={confirmationMode}
-              onChange={(event) => setConfirmationMode(event.target.value as typeof confirmationMode)}
-            >
-              <option value="instant">立即確認（額滿前自動確認）</option>
-              <option value="organizer_confirmed">由你親自確認每一位</option>
-            </select>
-          </div>
-          <div className="check-field">
-            <input
-              id="inviteOnly"
-              type="checkbox"
-              checked={inviteOnly}
-              onChange={(event) => setInviteOnly(event.target.checked)}
-            />
-            <label htmlFor="inviteOnly">僅受邀者可報名</label>
-          </div>
-          <div className="check-field">
-            <input
-              id="hasCapacity"
-              type="checkbox"
-              checked={hasCapacity}
-              onChange={(event) => setHasCapacity(event.target.checked)}
-            />
-            <label htmlFor="hasCapacity">設定人數上限</label>
-          </div>
-          {hasCapacity && (
-            <div className="field">
-              <label htmlFor="capacity">人數上限</label>
-              <input
-                id="capacity"
-                type="number"
-                min={1}
-                value={capacity}
-                onChange={(event) => setCapacity(Number(event.target.value))}
-              />
-            </div>
-          )}
-          <div className="check-field">
-            <input
-              id="hasMinAge"
-              type="checkbox"
-              checked={hasMinAge}
-              onChange={(event) => setHasMinAge(event.target.checked)}
-            />
-            <label htmlFor="hasMinAge">設定最低年齡限制</label>
-          </div>
-          {hasMinAge && (
-            <div className="field">
-              <label htmlFor="minAge">最低年齡</label>
-              <input
-                id="minAge"
-                type="number"
-                min={0}
-                max={120}
-                value={minAge}
-                onChange={(event) => setMinAge(Number(event.target.value))}
-              />
-            </div>
-          )}
-        </section>
-
-        <section id="create-fee" className="card stack form-section">
-          <h2>到場方式與費用</h2>
-          <div className="field">
-            <label htmlFor="feeAmount">費用（TWD，0 表示免費）</label>
-            <input
-              id="feeAmount"
-              type="text"
-              inputMode="numeric"
-              pattern="[0-9]*"
-              value={feeAmountInput}
-              onChange={(event) => setFeeAmountInput(event.target.value.replace(/[^0-9]/g, ""))}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="paymentInstructions">收款說明</label>
-            <textarea
-              id="paymentInstructions"
-              value={paymentInstructions}
-              onChange={(event) => setPaymentInstructions(event.target.value)}
-              placeholder="例如：現場收費 / 匯款帳號…（平台不代收，僅顯示你填寫的說明）"
-            />
-          </div>
-        </section>
-
-        <div className="actions create-submit">
-          <span>建立後可在「我發起的聚會」找到這一場</span>
-          <button type="submit" className="btn-primary" disabled={busy}>
-            {busy ? "準備中…" : "把這場聚會建立起來"}
-          </button>
-        </div>
-        </div>
-        <aside className="create-form__aside" aria-label="聚會預覽">
-          <div className="create-preview">
-            <p className="section-kicker">桌邊先放一張椅子</p>
-            <h2>{title.trim() || "新的聚會"}</h2>
-            <p>{summary.trim() || "寫下一句，讓大家知道這次為什麼想見面。"}</p>
-            <dl>
-              <div><dt>時間</dt><dd>{startsAt.date}・{startsAt.time}–{endsAt.time}</dd></div>
-              <div><dt>地點</dt><dd>{locationName.trim() || "還在等一個地方"}</dd></div>
-              <div><dt>席次</dt><dd>{hasCapacity ? `${capacity} 人` : "不限人數"}</dd></div>
-              <div><dt>到場</dt><dd>{Number(feeAmountInput) > 0 ? `NT$ ${feeAmountInput}` : "免費"}</dd></div>
-            </dl>
-            {mapEmbedUrl && (
-              <div className="create-preview__map">
-                <iframe
-                  key={mapEmbedUrl}
-                  src={mapEmbedUrl}
-                  title="活動地點地圖預覽"
-                  loading="lazy"
-                  referrerPolicy="no-referrer-when-downgrade"
-                />
-              </div>
-            )}
-            <p className="create-preview__note">建立後，這段相聚會有自己的連結，可以送進 LINE 群組。</p>
-          </div>
-        </aside>
-      </form>
-    </div>
+      {error && <p className="error" role="alert">{error}</p>}
+      <button type="submit" className="btn" disabled={pending}>建立聚會</button>
+    </form>
   );
 }

@@ -1,0 +1,311 @@
+/* Every size, space and colour below comes from these tokens.
+   Kept identical to apps/join/src/styles.css; apps/join/scripts/design-tokens.test.ts checks both. */
+:root {
+  --ink: #1f1a17;
+  --muted: #6b625a;
+  --line: #ddd5c6;
+  --paper: #fbf6ea;
+  --accent: #a3362a;
+
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 16px;
+  --s4: 24px;
+  --s5: 40px;
+  --s6: 64px;
+
+  --t1: 0.8125rem;
+  --t2: 1rem;
+  --t3: 1.25rem;
+  --t4: 1.75rem;
+  --t5: 2.75rem;
+
+  --measure: 40rem;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  font-size: var(--t2);
+  line-height: 1.6;
+}
+
+h1,
+h2,
+p,
+ul,
+fieldset {
+  margin: 0;
+  padding: 0;
+}
+
+h1 {
+  font-size: var(--t4);
+  line-height: 1.25;
+}
+
+.hero {
+  font-size: var(--t5);
+}
+
+h2 {
+  font-size: var(--t3);
+  margin-bottom: var(--s2);
+}
+
+a {
+  color: var(--accent);
+}
+
+fieldset {
+  border: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Layout */
+
+.nav,
+.page,
+.footer {
+  max-width: var(--measure);
+  margin: 0 auto;
+  padding: var(--s3);
+}
+
+.nav,
+.footer {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.brand {
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s5);
+  padding-top: var(--s4);
+  padding-bottom: var(--s6);
+}
+
+.page > * {
+  width: 100%;
+}
+
+.page > .btn,
+.page > .link {
+  width: auto;
+}
+
+.footer {
+  justify-content: flex-start;
+  border-top: 1px solid var(--line);
+  font-size: var(--t1);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s3);
+}
+
+.stack > .field,
+.stack > .row,
+.stack > form {
+  width: 100%;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s3);
+}
+
+.row--between {
+  justify-content: space-between;
+}
+
+/* Text */
+
+.lead {
+  font-size: var(--t3);
+}
+
+.muted {
+  color: var(--muted);
+  font-size: var(--t1);
+}
+
+.prose {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.error {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2);
+}
+
+.count strong {
+  font-size: var(--t5);
+  line-height: 1;
+}
+
+/* Controls */
+
+.btn {
+  display: inline-block;
+  padding: var(--s2) var(--s4);
+  border: 1px solid var(--accent);
+  border-radius: var(--s2);
+  background: var(--accent);
+  color: var(--paper);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.btn--quiet {
+  background: none;
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.btn:disabled,
+.link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  font-size: var(--t1);
+  font-weight: 700;
+}
+
+.field--grow {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+input,
+select,
+textarea,
+button {
+  border-color: var(--line);
+  color: inherit;
+  font: inherit;
+  accent-color: var(--accent);
+}
+
+input[type="text"],
+input[type="email"],
+input[type="date"],
+select,
+textarea {
+  width: 100%;
+  padding: var(--s2);
+  border: 1px solid var(--line);
+  border-radius: var(--s2);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t2);
+  font-weight: 400;
+}
+
+.row > input {
+  width: auto;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+/* Lists */
+
+.list {
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--line);
+  color: inherit;
+  text-decoration: none;
+}
+
+.item > :first-child {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.item > :last-child {
+  flex-shrink: 0;
+}
+
+summary {
+  padding: var(--s2) 0;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+/* Static pages only */
+
+.photo {
+  display: block;
+  height: auto;
+  border-radius: var(--s2);
+}
+
+.footer {
+  flex-wrap: wrap;
+}

@@ -1,46 +1,105 @@
 import { Link } from "react-router-dom";
-import { useSession } from "../lib/useSession";
+import { getMyGatherings, type MyGatherings } from "../lib/api";
+import { useLoad } from "../lib/async";
+import { formatCount, formatWhen } from "../lib/format";
+import { useSession } from "../lib/session";
+import { supabase } from "../lib/supabase";
+import type { EventRow, RegistrationStatus } from "../lib/types";
+
+const MY_STATUS: Partial<Record<RegistrationStatus, string>> = {
+  confirmed: "已報名",
+  waitlisted: "候補中",
+  offered: "有位子了",
+  pending_organizer_confirmation: "等主辦確認",
+};
+
+function isOver(event: EventRow, now: number): boolean {
+  return event.status === "cancelled" || new Date(event.ends_at).getTime() < now;
+}
 
 export default function HomePage() {
-  const { session } = useSession();
+  const { session, loading } = useSession();
+  const [gatherings] = useLoad(session ? session.user.id : null, getMyGatherings);
+
+  if (loading) return null;
+
+  if (!session) {
+    return (
+      <>
+        <h1 className="hero">相招，聚一場。</h1>
+        <Link to="/events/new" className="btn">發起一場聚會</Link>
+      </>
+    );
+  }
 
   return (
-    <div className="home-page">
-      <section className="home-hero" aria-labelledby="home-title">
-        <div className="home-hero__copy">
-          <p className="eyebrow">聚場台灣<br /><span className="home-hero__brand-en">Gather Taiwan</span></p>
-          <h1 id="home-title">相招，<em>聚一場。</em></h1>
-          <p>有些台灣記憶，是從一張桌開始的。早餐店的鐵板聲、港邊的海風、中秋的炭香、熱炒桌的碰杯聲，都讓人有理由坐下來，和熟悉或剛認識的人一起留下故事。</p>
-          <div className="home-hero__actions">
-            <Link to="/events/new" className="btn-primary">發起一場聚會</Link>
-            {session && <Link to="/me/hosting" className="btn-secondary">我發起的聚會</Link>}
-            {!session && <Link to="/auth" className="btn-secondary">登入後開始</Link>}
-          </div>
-        </div>
-        <div className="home-hero__signal" aria-label="來聚一場的使用方式">
-          <span className="home-hero__signal-dot" />
-          <span>一個連結</span>
-          <span className="home-hero__signal-line" />
-          <span>一桌相聚</span>
-        </div>
-      </section>
+    <>
+      <div className="row row--between">
+        <h1>我的聚會</h1>
+        <Link to="/events/new" className="btn">發起一場聚會</Link>
+      </div>
+      {gatherings.status === "error" && <p className="error" role="alert">讀取失敗，請重新整理。</p>}
+      {gatherings.status === "ready" && <Gatherings {...gatherings.data} />}
+      <button type="button" className="link" onClick={() => supabase.auth.signOut()}>登出</button>
+    </>
+  );
+}
 
-      <section className="home-workflow" aria-labelledby="workflow-title">
-        <div>
-          <p className="section-kicker">一場聚會怎麼開始</p>
-          <h2 id="workflow-title">把想見的人，約到同一張桌子</h2>
-        </div>
-        <ol className="workflow-steps">
-          <li><span>01</span><strong>寫下相聚的理由</strong><p>留下日期、時間、地點與這次想見面的人。</p></li>
-          <li><span>02</span><strong>把邀請送出去</strong><p>把一個完整的聚會頁，貼進 LINE 群組。</p></li>
-          <li><span>03</span><strong>看見誰會來</strong><p>報名、回覆與席次，都在同一張桌邊慢慢成形。</p></li>
-        </ol>
-      </section>
+function Gatherings({ hosted, attending, counts }: MyGatherings) {
+  const now = Date.now();
+  const upcomingHosted = hosted.filter((event) => !isOver(event, now));
+  const upcomingAttending = attending.filter((row) => !isOver(row.events, now));
+  const over = hosted.filter((event) => isOver(event, now)).reverse();
 
-      <section className="home-note">
-        <p className="section-kicker">讓相聚回到相聚</p>
-        <p>這裡不替你收款，也不替你決定一場聚會該長什麼樣子。你留下自己的方式，大家帶著期待赴約。</p>
-      </section>
-    </div>
+  const count = (event: EventRow) => {
+    const headcount = counts.get(event.id);
+    return headcount ? `${formatCount(headcount.going, event.capacity)} 人` : null;
+  };
+
+  return (
+    <>
+      {upcomingHosted.length > 0 && (
+        <section>
+          <h2>我發起的</h2>
+          <ul className="list">
+            {upcomingHosted.map((event) => <EventItem key={event.id} event={event} aside={count(event)} />)}
+          </ul>
+        </section>
+      )}
+      {upcomingAttending.length > 0 && (
+        <section>
+          <h2>我參加的</h2>
+          <ul className="list">
+            {upcomingAttending.map((row) => (
+              <EventItem key={row.id} event={row.events} aside={MY_STATUS[row.status] ?? null} />
+            ))}
+          </ul>
+        </section>
+      )}
+      {over.length > 0 && (
+        <details>
+          <summary>已結束 {over.length}</summary>
+          <ul className="list">
+            {over.map((event) => (
+              <EventItem key={event.id} event={event} aside={event.status === "cancelled" ? "已取消" : count(event)} />
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  );
+}
+
+function EventItem({ event, aside }: { event: EventRow; aside: string | null }) {
+  return (
+    <li>
+      <Link to={`/e/${event.slug}`} className="item">
+        <span>
+          <strong>{event.title}</strong>
+          <span className="muted">{formatWhen(event.starts_at, event.ends_at)}</span>
+        </span>
+        {aside && <strong>{aside}</strong>}
+      </Link>
+    </li>
   );
 }

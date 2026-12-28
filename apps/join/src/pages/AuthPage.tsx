@@ -53,10 +53,6 @@ export default function AuthPage() {
   async function handleSendCode(event: FormEvent) {
     event.preventDefault();
     setError(null);
-    if (!email.trim() || !displayName.trim()) {
-      setError("請填寫 email 與顯示名稱");
-      return;
-    }
     setBusy(true);
     try {
       const { error: otpError } = await supabase.auth.signInWithOtp({
@@ -86,10 +82,6 @@ export default function AuthPage() {
   async function handleVerifyCode(event: FormEvent) {
     event.preventDefault();
     setError(null);
-    if (!code.trim()) {
-      setError("請輸入收到的 6 碼驗證碼");
-      return;
-    }
     setBusy(true);
     try {
       const { error: verifyError } = await supabase.auth.verifyOtp({
@@ -111,81 +103,35 @@ export default function AuthPage() {
   }
 
   return (
-    <div className="page">
-      <p className="eyebrow">來聚一場</p>
-      <h1>登入 / 註冊</h1>
-
-      {lineError && (
-        <div className="banner banner--error" role="alert">
-          {LINE_ERROR_LABEL[lineError] ?? "LINE 登入失敗，請重新嘗試"}
-        </div>
+    <div className="stack">
+      <h1>登入</h1>
+      {(error || lineError) && (
+        <p className="error" role="alert">
+          {error ?? LINE_ERROR_LABEL[lineError ?? ""] ?? "LINE 登入失敗，請重新嘗試"}
+        </p>
       )}
-      {error && (
-        <div className="banner banner--error" role="alert">
-          {error}
-        </div>
-      )}
-
-      <form
-        className="card"
-        method="post"
-        action="/app/auth/line/authorize"
-        onSubmit={handleLineLogin}
-        style={{ marginBottom: 20 }}
-      >
+      <form method="post" action="/app/auth/line/authorize" onSubmit={handleLineLogin}>
         <input type="hidden" name="redirect" value={redirectTo} />
-        <button
-          type="submit"
-          disabled={busy}
-          className="btn btn-primary"
-          style={{ display: "block", width: "100%", textAlign: "center" }}
-        >
-          使用 LINE 登入
-        </button>
+        <button type="submit" className="btn" disabled={busy}>使用 LINE 登入</button>
       </form>
 
-      <p style={{ color: "var(--muted)", fontSize: "0.9rem" }}>或使用 email 驗證碼：</p>
-
       {step === "email" ? (
-        <form className="stack card" onSubmit={handleSendCode}>
-          <div className="field">
-            <label htmlFor="email">Email</label>
-            <input
-              id="email"
-              type="email"
-              autoComplete="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              required
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="displayName">顯示名稱</label>
-            <input
-              id="displayName"
-              type="text"
-              value={displayName}
-              onChange={(event) => setDisplayName(event.target.value)}
-              placeholder="其他參加者會看到的名字"
-              required
-            />
-          </div>
-          <div className="actions">
-            <button type="submit" className="btn-primary" disabled={busy}>
-              {busy ? "寄送中…" : "寄送驗證碼"}
-            </button>
-          </div>
+        <form className="stack" onSubmit={handleSendCode}>
+          <label className="field">
+            Email
+            <input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required />
+          </label>
+          <label className="field">
+            顯示名稱
+            <input type="text" value={displayName} onChange={(event) => setDisplayName(event.target.value)} required />
+          </label>
+          <button type="submit" className="btn btn--quiet" disabled={busy}>寄送驗證碼</button>
         </form>
       ) : (
-        <form className="stack card" onSubmit={handleVerifyCode}>
-          <p className="hint" style={{ color: "var(--muted)" }}>
-            驗證信已寄到 <strong style={{ color: "var(--fg)" }}>{email}</strong>
-            。信裡如果沒看到 6 碼數字，直接點信裡的連結也可以登入。
-          </p>
-          <div className="field">
-            <label htmlFor="code">6 碼驗證碼</label>
+        <form className="stack" onSubmit={handleVerifyCode}>
+          <label className="field">
+            寄到 {email} 的 6 碼驗證碼
             <input
-              id="code"
               type="text"
               inputMode="numeric"
               autoComplete="one-time-code"
@@ -193,14 +139,10 @@ export default function AuthPage() {
               onChange={(event) => setCode(event.target.value)}
               required
             />
-          </div>
-          <div className="actions">
-            <button type="submit" className="btn-primary" disabled={busy}>
-              {busy ? "驗證中…" : "登入"}
-            </button>
-            <button type="button" className="btn-text" onClick={() => setStep("email")}>
-              重新輸入 email
-            </button>
+          </label>
+          <div className="row">
+            <button type="submit" className="btn" disabled={busy}>登入</button>
+            <button type="button" className="link" onClick={() => setStep("email")}>換一個 email</button>
           </div>
         </form>
       )}

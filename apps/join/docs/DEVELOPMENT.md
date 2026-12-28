@@ -18,7 +18,31 @@ pnpm test
 pnpm test:security
 pnpm build
 pnpm smoke
+pnpm e2e
 ```
+
+`pnpm dev` 直接由 Vite 服務 SPA（不經 Worker；Worker 只負責 LINE 登入與公開聚會
+feed，兩者都需要正式環境的 secrets）。開 `http://localhost:5173/app/`。
+
+`pnpm e2e` 以 Playwright 對 `pnpm build` 的產物跑完整流程（發起聚會、加入名單、
+報名、候補、主辦確認、出席人數變化），資料庫由 `e2e/mock-backend.mjs` 取代；同時
+逐頁在 390 與 1440 寬檢查沒有橫向溢出、所有顏色與字級都落在設計 token 內。
+`scripts/design-tokens.test.ts`（含在 `pnpm test`）檢查 `src/styles.css` 與主站
+`/site.css` 只使用同一組 token。
+
+不需要 Supabase 也能驗證 migration：在任一 PostgreSQL 16 上依序套用
+`scripts/local-postgres-shim.sql`、`supabase/migrations/*.sql`，再跑
+`psql -f scripts/verify-event-headcounts.sql`（自我斷言，失敗即非零結束）。CI 的
+`database` job 就是這樣跑。
+
+## 2026-12-28 新版介面與出席人數
+
+- 頁面收斂為：我的聚會（`/`）、登入、發起聚會、聚會頁。`/me/*` 併入首頁。
+- 聚會頁最上方顯示出席人數；主辦人由名單計算，其他人經 `event_headcounts()` 讀取。
+- `20261228010000_event_headcounts.sql` **尚未套用到雲端**。套用前賓客看不到人數，
+  其餘功能不受影響（`getHeadcounts` 查不到函式時回傳空結果）。套用仍須走下方
+  Migration 規則與雲端 DB Gate。
+- 新建立的聚會一律 `roster_show_capacity = true`；既有聚會維持原值。
 
 有真 PostgreSQL URL 時執行 P1-02 schema 行為 gate：
 

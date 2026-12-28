@@ -4,6 +4,10 @@ on:
   pull_request:
     paths:
       - "apps/join/**"
+      - "*.html"
+      - "*/index.html"
+      - "site.css"
+      - "site.js"
       - ".github/workflows/join-gates.yml"
   push:
     branches:
@@ -37,6 +41,36 @@ jobs:
         run: pnpm test:security
       - run: pnpm build
       - run: pnpm smoke
+      - name: End-to-end flows and design-token checks on the built app
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          pnpm e2e
+  database:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/join
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply every migration to a plain PostgreSQL
+        run: |
+          psql -q -v ON_ERROR_STOP=1 -f scripts/local-postgres-shim.sql
+          for f in supabase/migrations/*.sql; do psql -q -v ON_ERROR_STOP=1 -f "$f"; done
+      - name: Verify attendance counts and who may see them
+        run: psql -f scripts/verify-event-headcounts.sql
   local-supabase:
     runs-on: ubuntu-latest
     defaults:

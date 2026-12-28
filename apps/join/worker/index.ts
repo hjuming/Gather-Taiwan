@@ -64,44 +64,42 @@ async function handlePublicEvents(request: Request, env: Env): Promise<Response>
     });
   }
 
-  const now = new Date().toISOString();
+  const headers = {
+    apikey: env.SUPABASE_PUBLISHABLE_KEY ?? FALLBACK_PUBLISHABLE_KEY,
+    Accept: "application/json",
+  };
   const query = new URLSearchParams({
-    select: "slug,title,starts_at,ends_at,location_name,location_address,capacity",
+    select: "id,slug,title,starts_at,ends_at,location_name,location_address,capacity",
     status: "eq.published",
     visibility: "eq.public",
-    ends_at: `gte.${now}`,
+    ends_at: `gte.${new Date().toISOString()}`,
     order: "starts_at.asc",
     limit: "24",
   });
-  const response = await fetch(`${env.SUPABASE_URL}/rest/v1/events?${query.toString()}`, {
-    headers: {
-      apikey: env.SUPABASE_PUBLISHABLE_KEY ?? FALLBACK_PUBLISHABLE_KEY,
-      Accept: "application/json",
-    },
-  });
-
+  const response = await fetch(`${env.SUPABASE_URL}/rest/v1/events?${query.toString()}`, { headers });
   if (!response.ok) {
     return new Response(JSON.stringify({ error: "public_events_unavailable" }), {
       status: 502,
       headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
     });
   }
-
   const payload = (await response.json()) as unknown;
-  const events = Array.isArray(payload)
-    ? payload.map((event) => {
-        const row = event as Record<string, unknown>;
-        return {
-          slug: typeof row.slug === "string" ? row.slug : "",
-          title: typeof row.title === "string" ? row.title : "",
-          starts_at: typeof row.starts_at === "string" ? row.starts_at : "",
-          ends_at: typeof row.ends_at === "string" ? row.ends_at : "",
-          location_name: typeof row.location_name === "string" ? row.location_name : null,
-          location_address: typeof row.location_address === "string" ? row.location_address : null,
-          capacity: typeof row.capacity === "number" ? row.capacity : null,
-        };
-      }).filter((event) => event.slug && event.title && event.starts_at && event.ends_at)
-    : [];
+  const rows = (Array.isArray(payload) ? payload : []) as Record<string, unknown>[];
+  const going = await fetchGoing(env, headers, rows.map((row) => row.id).filter((id) => typeof id === "string"));
+
+  const text = (value: unknown) => (typeof value === "string" ? value : "");
+  const events = rows
+    .map((row) => ({
+      slug: text(row.slug),
+      title: text(row.title),
+      starts_at: text(row.starts_at),
+      ends_at: text(row.ends_at),
+      location_name: text(row.location_name) || null,
+      location_address: text(row.location_address) || null,
+      capacity: typeof row.capacity === "number" ? row.capacity : null,
+      going: going.get(text(row.id)) ?? null,
+    }))
+    .filter((event) => event.slug && event.title && event.starts_at && event.ends_at);
 
   return new Response(JSON.stringify(events), {
     headers: {
@@ -109,4 +107,21 @@ async function handlePublicEvents(request: Request, env: Env): Promise<Response>
       "Cache-Control": "public, max-age=60, s-maxage=60",
     },
   });
+}
+
+/** Attendance per event id; empty when the count is unavailable, so the feed still loads. */
+async function fetchGoing(env: Env, headers: Record<string, string>, eventIds: string[]): Promise<Map<string, number>> {
+  const going = new Map<string, number>();
+  if (eventIds.length === 0) return going;
+  const response = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/event_headcounts`, {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ p_event_ids: eventIds }),
+  });
+  if (!response.ok) return going;
+  const payload = (await response.json()) as unknown;
+  for (const row of (Array.isArray(payload) ? payload : []) as Record<string, unknown>[]) {
+    if (typeof row.event_id === "string" && typeof row.going === "number") going.set(row.event_id, row.going);
+  }
+  return going;
 }
