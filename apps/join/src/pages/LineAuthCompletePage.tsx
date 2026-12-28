@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { supabase, verifyMagicLinkToken } from "../lib/supabase";
 import { ensureUserProfile } from "../lib/api";
 
@@ -40,11 +40,20 @@ export default function LineAuthCompletePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (!error) return <h1>登入中…</h1>;
   return (
-    <div className="stack">
-      <p className="error" role="alert">{error}</p>
-      <Link to="/auth" className="btn">重新登入</Link>
+    <div className="page">
+      <p className="eyebrow">來聚一場</p>
+      <h1>登入中…</h1>
+      {error ? (
+        <div className="banner banner--error">
+          {error}
+          <div style={{ marginTop: 12 }}>
+            <a href="/app/auth">回登入頁</a>
+          </div>
+        </div>
+      ) : (
+        <p style={{ color: "var(--muted)" }}>正在完成 LINE 登入，請稍候…</p>
+      )}
     </div>
   );
 }

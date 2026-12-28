@@ -1,127 +1,197 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { EventRow } from "./types";
 
-const rpc = vi.fn();
-const tables: Record<string, { data: unknown; error: unknown }> = {};
-
-/** A query builder that ignores its filters and resolves to the table's canned reply. */
-function query(table: string) {
-  const builder: Record<string, unknown> = {};
-  for (const method of ["select", "eq", "in", "is", "order"]) builder[method] = () => builder;
-  builder.then = (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) =>
-    Promise.resolve(tables[table] ?? { data: [], error: null }).then(resolve, reject);
-  return builder;
-}
+const mocks = vi.hoisted(() => ({
+  from: vi.fn(),
+  rpc: vi.fn(),
+}));
 
 vi.mock("./supabase", () => ({
   supabase: {
-    rpc: (...args: unknown[]) => rpc(...args) as unknown,
-    from: (table: string) => query(table),
-    auth: { getSession: () => Promise.resolve({ data: { session: { user: { id: "u1" } } } }) },
+    from: mocks.from,
+    rpc: mocks.rpc,
+    auth: { getUser: vi.fn() },
   },
 }));
 
-const { getHeadcounts, getMyGatherings, wasRefused } = await import("./api");
+import {
+  canSafelyRemoveNewEventCoverAfterUpdateFailure,
+  organizerConfirmRegistration,
+  organizerDeclineRegistration,
+  organizerRemoveRegistration,
+  updateEvent,
+  updateEventCapacitySettings,
+  type UpdateEventInput,
+} from "./api";
 
-const ids = (count: number) => Array.from({ length: count }, (_, index) => `e${index}`);
-const event = (id: string, startsAt: string) => ({ id, starts_at: startsAt, ends_at: startsAt, status: "published" });
+const event = {
+  id: "event-1",
+  organizer_id: "organizer-1",
+  created_by_user_id: "user-1",
+  slug: "test-event",
+  title: "原始活動",
+  summary: null,
+  description: null,
+  status: "published",
+  visibility: "private",
+  confirmation_mode: "instant",
+  timezone: "Asia/Taipei",
+  starts_at: "2026-08-15T10:00:00+08:00",
+  ends_at: "2026-08-15T12:00:00+08:00",
+  registration_opens_at: null,
+  registration_closes_at: null,
+  location_name: "台北",
+  location_address: null,
+  capacity: 10,
+  fee_amount: "0",
+  fee_mode: "free",
+  fee_currency: "TWD",
+  payment_instructions: null,
+  roster_visibility: "organizer_only",
+  roster_show_capacity: false,
+  invite_only: false,
+  min_age: null,
+  invite_reserved_seats: 2,
+  invite_pool_deadline: "2026-08-14T10:00:00+08:00",
+  invite_pool_released_at: null,
+  gathering_type: "other",
+  cover_image_url: null,
+} satisfies EventRow;
+
+const input: UpdateEventInput = {
+  title: "更新後活動",
+  summary: "簡介",
+  description: "說明",
+  visibility: "private",
+  confirmationMode: "instant",
+  startsAt: event.starts_at,
+  endsAt: event.ends_at,
+  locationName: "台北",
+  locationAddress: "信義區",
+  capacity: 12,
+  inviteReservedSeats: 3,
+  invitePoolDeadline: "2026-08-16T10:00:00+08:00",
+  feeAmount: 0,
+  feeMode: "free",
+  paymentInstructions: "",
+  minAge: null,
+  gatheringType: "other",
+  coverImageUrl: null,
+};
+
+function mockReadBack(row: EventRow) {
+  const single = vi.fn().mockResolvedValue({ data: row, error: null });
+  const eq = vi.fn().mockReturnValue({ single });
+  const select = vi.fn().mockReturnValue({ eq });
+  return { chain: { select }, select, eq, single };
+}
+
+function mockRegistrationIdentity(userId: string | null) {
+  const maybeSingle = vi.fn().mockResolvedValue({ data: { user_id: userId }, error: null });
+  const eq = vi.fn().mockReturnValue({ maybeSingle });
+  const select = vi.fn().mockReturnValue({ eq });
+  mocks.from.mockReturnValue({ select });
+  return { select, eq, maybeSingle };
+}
 
 beforeEach(() => {
-  rpc.mockReset();
-  for (const key of Object.keys(tables)) delete tables[key];
-  // Like the database: one row per id, and nothing at all above 100 ids.
-  rpc.mockImplementation((_name: string, { p_event_ids }: { p_event_ids: string[] }) =>
-    Promise.resolve({
-      data: p_event_ids.length > 100 ? [] : p_event_ids.map((id) => ({ event_id: id, going: 1, waitlisted: 0, held: 2 })),
+  mocks.from.mockReset();
+  mocks.rpc.mockReset();
+});
+
+describe("event update persistence", () => {
+  it("writes non-sensitive fields directly and capacity settings through the one RPC path", async () => {
+    const directEq = vi.fn().mockResolvedValue({ error: null });
+    const directUpdate = vi.fn().mockReturnValue({ eq: directEq });
+    const readBack = mockReadBack({ ...event, ...input, capacity: 12, invite_reserved_seats: 3, invite_pool_deadline: input.invitePoolDeadline });
+    mocks.from.mockReturnValueOnce({ update: directUpdate }).mockReturnValueOnce(readBack.chain);
+    mocks.rpc.mockResolvedValue({
+      data: { event_id: event.id, capacity: 12, invite_reserved_seats: 3, invite_pool_deadline: input.invitePoolDeadline, invite_pool_released_at: null, registration_seats: 0, attending_invitee_count: 0, total_occupied_seats: 0 },
       error: null,
-    }),
-  );
-});
+    });
 
-describe("getHeadcounts", () => {
-  it.each([
-    [0, 0],
-    [1, 1],
-    [99, 1],
-    [100, 1],
-    [101, 2],
-    [200, 2],
-    [201, 3],
-  ])("counts %i gatherings in %i calls of at most 100 ids", async (count, calls) => {
-    const counts = await getHeadcounts(ids(count));
+    await expect(updateEvent(event.id, input)).resolves.toMatchObject({ id: event.id, capacity: 12 });
 
-    expect(counts.size).toBe(count);
-    expect(rpc).toHaveBeenCalledTimes(calls);
-    const sent = rpc.mock.calls.map(([, args]) => (args as { p_event_ids: string[] }).p_event_ids);
-    expect(sent.every((batch) => batch.length >= 1 && batch.length <= 100)).toBe(true);
-    expect([...sent.flat()].sort()).toEqual([...ids(count)].sort());
+    expect(directUpdate).toHaveBeenCalledWith(expect.objectContaining({ title: input.title, location_address: input.locationAddress }));
+    expect(directUpdate.mock.calls[0][0]).not.toHaveProperty("capacity");
+    expect(directUpdate.mock.calls[0][0]).not.toHaveProperty("invite_reserved_seats");
+    expect(directUpdate.mock.calls[0][0]).not.toHaveProperty("invite_pool_deadline");
+    expect(mocks.rpc).toHaveBeenCalledWith("update_event_capacity_settings", {
+      p_event_id: event.id,
+      p_idempotency_key: expect.any(String),
+      p_capacity: 12,
+      p_invite_reserved_seats: 3,
+      p_invite_pool_deadline: input.invitePoolDeadline,
+    });
+    expect(readBack.select).toHaveBeenCalled();
   });
 
-  it("asks for each gathering once however often it is listed", async () => {
-    const counts = await getHeadcounts([...ids(60), ...ids(60)]);
+  it("propagates capacity RPC errors without treating the save as successful", async () => {
+    mocks.rpc.mockResolvedValue({ data: null, error: new Error("capacity rejected") });
 
-    expect(counts.size).toBe(60);
-    expect(rpc).toHaveBeenCalledTimes(1);
-    expect((rpc.mock.calls[0][1] as { p_event_ids: string[] }).p_event_ids).toHaveLength(60);
+    await expect(updateEventCapacitySettings(event.id, {
+      capacity: null,
+      inviteReservedSeats: event.invite_reserved_seats,
+      invitePoolDeadline: event.invite_pool_deadline,
+    })).rejects.toThrow("capacity rejected");
   });
 
-  it("keeps the batches that worked when another fails or returns nonsense", async () => {
-    rpc
-      .mockResolvedValueOnce({ data: null, error: { code: "57014", message: "timeout" } })
-      .mockResolvedValueOnce({ data: { message: "not a list" }, error: null });
+  it("marks a failed capacity RPC after direct update as partially committed, so a new cover is retained", async () => {
+    const directEq = vi.fn().mockResolvedValue({ error: null });
+    const directUpdate = vi.fn().mockReturnValue({ eq: directEq });
+    mocks.from.mockReturnValueOnce({ update: directUpdate });
+    mocks.rpc.mockResolvedValue({ data: null, error: new Error("capacity rejected") });
 
-    const counts = await getHeadcounts(ids(250));
+    let failure: unknown;
+    try {
+      await updateEvent(event.id, input);
+    } catch (error) {
+      failure = error;
+    }
 
-    expect(rpc).toHaveBeenCalledTimes(3);
-    expect(counts.size).toBe(50);
-    // Unknown is absent, never a made-up zero.
-    expect(counts.get("e0")).toBeUndefined();
-    expect(counts.get("e249")).toEqual({ going: 1, waitlisted: 0, held: 2 });
-  });
-
-  it("reports held as unknown against a database that does not return it", async () => {
-    rpc.mockResolvedValueOnce({ data: [{ event_id: "e0", going: 3, waitlisted: 1 }], error: null });
-
-    expect((await getHeadcounts(["e0"])).get("e0")).toEqual({ going: 3, waitlisted: 1, held: null });
+    expect((failure as Error).message).toContain("活動基本資料已儲存，但容量設定未更新");
+    expect(canSafelyRemoveNewEventCoverAfterUpdateFailure(failure)).toBe(false);
   });
 });
 
-describe("getMyGatherings", () => {
-  const registration = (id: string, events: unknown) => ({ id, event_id: id, user_id: "u1", status: "confirmed", events });
+describe("organizer online registration actions", () => {
+  it("calls the existing organizer RPC contract without using manual-participant RPCs", async () => {
+    mockRegistrationIdentity("member-1");
+    mocks.rpc.mockResolvedValue({ data: null, error: null });
 
-  it("lists nothing, and does not fail, when the only registration's gathering is hidden", async () => {
-    tables.registrations = { data: [registration("secret", null)], error: null };
+    await organizerConfirmRegistration("registration-confirm", "confirm-key");
+    await organizerDeclineRegistration("registration-decline", "decline-key");
+    await organizerRemoveRegistration("registration-remove", "remove-key");
 
-    const mine = await getMyGatherings();
-
-    expect(mine.attending).toEqual([]);
-    expect(rpc).not.toHaveBeenCalled();
+    expect(mocks.rpc).toHaveBeenNthCalledWith(1, "organizer_confirm_registration", {
+      p_registration_id: "registration-confirm",
+      p_idempotency_key: "confirm-key",
+    });
+    expect(mocks.rpc).toHaveBeenNthCalledWith(2, "organizer_decline_registration", {
+      p_registration_id: "registration-decline",
+      p_idempotency_key: "decline-key",
+    });
+    expect(mocks.rpc).toHaveBeenNthCalledWith(3, "organizer_remove_registration", {
+      p_registration_id: "registration-remove",
+      p_idempotency_key: "remove-key",
+    });
+    expect(mocks.rpc.mock.calls.map(([name]) => name)).not.toContain("organizer_edit_manual_participant");
   });
 
-  it("keeps the visible gatherings, in date order, and never asks about the hidden one", async () => {
-    tables.registrations = {
-      data: [
-        registration("later", event("later", "2027-02-01T10:00:00Z")),
-        registration("secret", null),
-        registration("sooner", event("sooner", "2027-01-01T10:00:00Z")),
-      ],
-      error: null,
-    };
+  it("propagates organizer RPC errors so stale or unauthorized actions remain visible", async () => {
+    mockRegistrationIdentity("member-1");
+    const error = new Error("registration is not pending confirmation");
+    mocks.rpc.mockResolvedValue({ data: null, error });
 
-    const mine = await getMyGatherings();
-
-    expect(mine.attending.map((row) => row.id)).toEqual(["sooner", "later"]);
-    expect((rpc.mock.calls[0][1] as { p_event_ids: string[] }).p_event_ids).toEqual(["sooner", "later"]);
+    await expect(organizerConfirmRegistration("registration-stale", "stale-key")).rejects.toThrow(error);
   });
-});
 
-describe("wasRefused", () => {
-  it("is true only when the server answered with an error code", () => {
-    expect(wasRefused({ code: "42501", message: "denied" })).toBe(true);
-    expect(wasRefused({ code: "PGRST116", message: "no rows" })).toBe(true);
-    // supabase-js reports a dropped connection with an empty code.
-    expect(wasRefused({ code: "", message: "TypeError: Failed to fetch" })).toBe(false);
-    expect(wasRefused({ message: "upstream unavailable" })).toBe(false);
-    expect(wasRefused(new TypeError("Failed to fetch"))).toBe(false);
-    expect(wasRefused(null)).toBe(false);
+  it("fails closed before the organizer RPC for a manual registration", async () => {
+    mockRegistrationIdentity(null);
+
+    await expect(organizerRemoveRegistration("manual-registration", "manual-key")).rejects.toThrow(
+      "registration is not an online registration",
+    );
+    expect(mocks.rpc).not.toHaveBeenCalled();
   });
 });

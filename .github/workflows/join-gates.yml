@@ -4,10 +4,6 @@ on:
   pull_request:
     paths:
       - "apps/join/**"
-      - "*.html"
-      - "*/index.html"
-      - "site.css"
-      - "site.js"
       - ".github/workflows/join-gates.yml"
   push:
     branches:
@@ -24,6 +20,8 @@ jobs:
         working-directory: apps/join
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: pnpm/action-setup@v4
         with:
           version: 10.33.2
@@ -33,63 +31,43 @@ jobs:
           cache: pnpm
           cache-dependency-path: apps/join/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm lint
-      - name: Full test suite
-        run: pnpm test
-      - name: Security suite only
-        run: pnpm test:security
-      - run: pnpm build
-      - run: pnpm smoke
-      - name: End-to-end flows and design-token checks on the built app
-        run: |
-          pnpm exec playwright install --with-deps chromium
-          pnpm e2e
-  database:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/join
-    services:
-      postgres:
-        image: postgres:16
+      - name: Release baseline gates
         env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
-    env:
-      PGHOST: 127.0.0.1
-      PGUSER: postgres
-      PGPASSWORD: postgres
-    steps:
-      - uses: actions/checkout@v4
-      - name: Apply every migration to a plain PostgreSQL
-        run: |
-          psql -q -v ON_ERROR_STOP=1 -f scripts/local-postgres-shim.sql
-          for f in supabase/migrations/*.sql; do psql -q -v ON_ERROR_STOP=1 -f "$f"; done
-      - name: Verify attendance counts and who may see them
-        run: psql -f scripts/verify-event-headcounts.sql
-      - name: Verify sign-up answers, host roles, held seats and revoked invites
-        run: psql -f scripts/verify-review-fixes.sql
-      - name: Verify answer rules, key replay after cancelling, and offers that have run out
-        run: psql -f scripts/verify-answers-and-offers.sql
-      - name: Verify choice questions without usable options and what counts as blank
-        run: psql -f scripts/verify-answer-edge-cases.sql
-      - name: Verify a removed manual guest's seat goes to the waitlist of the same pool
-        run: psql -f scripts/verify-manual-removal-promotion.sql
-      - name: Verify manual entries through gathering cancellation, edit-cancel and guarded release
-        run: psql -f scripts/verify-manual-seat-lifecycle.sql
-      - name: Verify seats stay consistent under concurrent sign-ups and cancellations
-        run: bash scripts/verify-seat-race.sh
+          GATHER_JOIN_CI_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: pnpm verify:release-baseline
+      - name: Upload release baseline report
+        id: release_baseline
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gather-join-release-baseline-${{ github.run_id }}
+          path: apps/join/.reports/release-baseline.json
+          if-no-files-found: warn
+      - name: Write CI provenance manifest
+        if: always()
+        env:
+          GATHER_JOIN_CI_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          GATHER_JOIN_BASELINE_ARTIFACT_NAME: gather-join-release-baseline-${{ github.run_id }}
+          GATHER_JOIN_BASELINE_ARTIFACT_ID: ${{ steps.release_baseline.outputs.artifact-id }}
+          GATHER_JOIN_BASELINE_ARTIFACT_URL: ${{ steps.release_baseline.outputs.artifact-url }}
+        run: pnpm verify:ci-provenance
+      - name: Upload CI provenance manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gather-join-release-provenance-${{ github.run_id }}
+          path: apps/join/.reports/release-baseline-provenance.json
+          if-no-files-found: warn
   local-supabase:
+    name: Isolated local Supabase runtime gate (separate evidence tier)
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: apps/join
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: pnpm/action-setup@v4
         with:
           version: 10.33.2
