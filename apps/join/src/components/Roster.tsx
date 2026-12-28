@@ -18,15 +18,16 @@ export default function Roster({
   eventId: string;
   rows: RegistrationRow[];
   pending: boolean;
-  act: (failureMessage: string, action: () => Promise<unknown>) => void;
+  act: (failureMessage: string, action: () => Promise<unknown>) => Promise<boolean>;
 }) {
   const [name, setName] = useState("");
   const [contact, setContact] = useState("");
 
   function handleAdd(event: FormEvent) {
     event.preventDefault();
-    act("加入失敗，請再試一次。", async () => {
-      await hostAddGuest(eventId, name.trim(), contact.trim());
+    void act("加入失敗，請再試一次。", () => hostAddGuest(eventId, name.trim(), contact.trim())).then((added) => {
+      // Keep what was typed unless the guest is known to be on the list.
+      if (!added) return;
       setName("");
       setContact("");
     });
@@ -68,10 +69,10 @@ export default function Roster({
               <span className="row">
                 {row.status === "pending_organizer_confirmation" && row.user_id !== null && (
                   <>
-                    <button type="button" className="link" disabled={pending} onClick={() => act("確認失敗，請再試一次。", () => hostConfirm(row.id))}>
+                    <button type="button" className="link" disabled={pending} onClick={() => void act("確認失敗，請再試一次。", () => hostConfirm(row.id))}>
                       確認
                     </button>
-                    <button type="button" className="link" disabled={pending} onClick={() => act("操作失敗，請再試一次。", () => hostDecline(row.id))}>
+                    <button type="button" className="link" disabled={pending} onClick={() => void act("操作失敗，請再試一次。", () => hostDecline(row.id))}>
                       婉拒
                     </button>
                   </>
@@ -82,7 +83,7 @@ export default function Roster({
                   disabled={pending}
                   aria-label={`移除${rowName}`}
                   onClick={() => {
-                    if (window.confirm(`把${rowName}從名單移除？`)) act("移除失敗，請再試一次。", () => hostRemove(row));
+                    if (window.confirm(`把${rowName}從名單移除？`)) void act("移除失敗，請再試一次。", () => hostRemove(row));
                   }}
                 >
                   移除

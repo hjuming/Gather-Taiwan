@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   acceptOffer,
@@ -13,18 +13,25 @@ import {
   isEventHost,
   registerForEvent,
   reportPaymentInstructions,
+  unlockEvent,
+  wasRefused,
 } from "../lib/api";
-import { useAction, useLoad } from "../lib/async";
+import { Notice, useAction, useLoad } from "../lib/async";
 import EventFields from "../components/EventFields";
+import LoadError from "../components/LoadError";
 import Roster from "../components/Roster";
 import { validateEventAnswers, type EventAnswer } from "../lib/event-fields";
 import { copyText, getEventShareText, getEventShareUrl, getGoogleMapsSearchUrl } from "../lib/event-links";
-import { countSeats, seatState } from "../lib/event-state";
+import { countHeld, countSeats, seatState } from "../lib/event-state";
 import { formatCount, formatFee, formatWhen } from "../lib/format";
 import { useSession } from "../lib/session";
 import { ACTIVE_STATUSES, type EventRow } from "../lib/types";
 
-/** Everything about attendance; reloaded whenever someone joins or leaves. */
+/**
+ * Everything about attendance; reloaded whenever someone joins or leaves.
+ * The roster and the sign-up questions are needed to offer any action, so a
+ * failure of either fails the load. A missing headcount only hides the count.
+ */
 async function loadAttendance(event: EventRow) {
   const [registrations, isHost, counts, fields] = await Promise.all([
     getRegistrations(event.id),
@@ -35,16 +42,71 @@ async function loadAttendance(event: EventRow) {
   return { registrations, isHost, headcount: counts.get(event.id) ?? null, fields };
 }
 
+/** Why the database turned a sign-up down; null when there is nothing to say. */
+function registerRefusal(error: unknown): string | null {
+  const message = String((error as { message?: unknown } | null)?.message ?? "");
+  if (message.includes("already exists")) return null;
+  if (message.includes("requires an invitation")) return "這場聚會僅限受邀者。";
+  if (message.includes("birth date")) return "這場聚會有年齡限制，請聯絡主辦人。";
+  if (message.includes("minimum age")) return "未達這場聚會的年齡限制。";
+  if (message.includes("not open")) return "報名已截止。";
+  if (message.includes("required field")) return "請填寫必填欄位。";
+  if (message.includes("not available")) return "無法報名這場聚會。";
+  return "報名失敗，請再試一次。";
+}
+
 export default function EventPage() {
   const { slug = "" } = useParams<{ slug: string }>();
   const { session, loading } = useSession();
   const userId = session?.user.id ?? null;
-  const [loaded] = useLoad(loading ? null : `${slug}:${userId}`, () => getEventBySlug(slug));
+  const [loaded, reload] = useLoad(loading ? null : `${slug}:${userId}`, () => getEventBySlug(slug));
 
   if (loaded.status === "loading") return null;
-  if (loaded.status === "error") return <p className="error" role="alert">讀取失敗，請重新整理。</p>;
-  if (!loaded.data) return <h1>找不到這場聚會</h1>;
+  if (loaded.status === "error") return <LoadError retry={reload} />;
+  if (!loaded.data) return <Locked slug={slug} signedIn={userId !== null} onUnlocked={reload} />;
   return <Gathering key={loaded.data.id} event={loaded.data} userId={userId} />;
+}
+
+/**
+ * A gathering the visitor cannot see looks the same as one that does not
+ * exist, so the password box is always offered.
+ */
+function Locked({ slug, signedIn, onUnlocked }: { slug: string; signedIn: boolean; onUnlocked: () => Promise<boolean> }) {
+  const navigate = useNavigate();
+  const { pending, error, run } = useAction();
+  const [password, setPassword] = useState("");
+
+  function handleUnlock(formEvent: FormEvent) {
+    formEvent.preventDefault();
+    if (!signedIn) {
+      navigate(`/auth?redirect=${encodeURIComponent(`/e/${slug}`)}`);
+      return;
+    }
+    void run("解鎖失敗，請再試一次。", async () => {
+      if (!(await unlockEvent(slug, password))) throw new Notice("密碼不對。");
+      if (!(await onUnlocked())) throw new Notice("已解鎖，但讀取失敗，請再試一次。");
+    });
+  }
+
+  return (
+    <>
+      <h1>找不到這場聚會</h1>
+      <form className="row" onSubmit={handleUnlock}>
+        <input
+          className="field--grow"
+          type="password"
+          aria-label="聚會密碼"
+          placeholder="聚會密碼"
+          autoComplete="off"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+        />
+        <button type="submit" className="btn btn--quiet" disabled={pending}>解鎖</button>
+      </form>
+      {error && <p className="error" role="alert">{error}</p>}
+    </>
+  );
 }
 
 function Gathering({ event, userId }: { event: EventRow; userId: string | null }) {
@@ -61,21 +123,57 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
     document.title = `${event.title}｜聚場台灣`;
   }, [event.title]);
 
+  // One sign-up attempt keeps one idempotency key, so sending it again after
+  // a lost response cannot create a second registration.
+  const attempt = useRef<{ answers: string; key: string } | null>(null);
+
   const { registrations, isHost, headcount, fields } =
     attendance.status === "ready" ? attendance.data : { registrations: [], isHost: false, headcount: null, fields: [] };
+  // Actions are offered only on a roster known to be current.
+  const current = attendance.status === "ready" && !attendance.stale;
   const roster = registrations.filter((row) => ACTIVE_STATUSES.includes(row.status));
   const mine = roster.find((row) => row.user_id !== null && row.user_id === userId) ?? null;
   // Hosts count their own roster; everyone else sees the count only when the event shares it.
   const going = isHost ? countSeats(roster, "confirmed") : (headcount?.going ?? null);
   const waitlisted = isHost ? countSeats(roster, "waitlisted") : (headcount?.waitlisted ?? 0);
   const awaitingHost = countSeats(roster, "pending_organizer_confirmation");
-  const seat = seatState(cancelled ? { ...event, status: "cancelled" } : event, mine, going, new Date());
+  const held = isHost ? countHeld(roster) : (headcount?.held ?? null);
+  const seat = seatState(cancelled ? { ...event, status: "cancelled" } : event, mine, held, new Date());
 
-  const act = (failureMessage: string, action: () => Promise<unknown>) =>
-    void run(failureMessage, async () => {
-      await action();
-      await reload();
+  useEffect(() => {
+    // Once registered, a later sign-up is a new attempt.
+    if (mine) attempt.current = null;
+  }, [mine]);
+
+  /**
+   * Runs an action, then reads the roster back whatever happened, because a
+   * request that failed on the way back may still have gone through.
+   * Resolves to whether the action is known to have worked.
+   */
+  async function act(
+    failureMessage: string,
+    action: () => Promise<unknown>,
+    refusal: (error: unknown) => string | null = () => failureMessage,
+  ): Promise<boolean> {
+    let worked = false;
+    await run(failureMessage, async () => {
+      let failure: unknown = null;
+      try {
+        await action();
+        worked = true;
+      } catch (error) {
+        console.error(error);
+        failure = error ?? new Error("failed");
+      }
+      const fresh = await reload();
+      if (!failure) return;
+      // Refused: say why. Outcome unknown but roster fresh: the screen now
+      // shows what happened. Roster not fresh: the stale notice takes over.
+      const message = wasRefused(failure) ? refusal(failure) : fresh ? "連線中斷，以上是目前的狀態。" : null;
+      if (message) throw new Notice(message);
     });
+    return worked;
+  }
 
   function handleRegister(formEvent: FormEvent) {
     formEvent.preventDefault();
@@ -85,7 +183,11 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
     }
     const invalid = validateEventAnswers(fields, answers);
     setAnswerError(invalid);
-    if (!invalid) act("報名失敗，請再試一次。", () => registerForEvent(event.id, answers));
+    if (invalid) return;
+    const sent = JSON.stringify(answers);
+    if (attempt.current?.answers !== sent) attempt.current = { answers: sent, key: crypto.randomUUID() };
+    const { key } = attempt.current;
+    void act("報名失敗，請再試一次。", () => registerForEvent(event.id, answers, key), registerRefusal);
   }
 
   async function handleShare() {
@@ -103,6 +205,11 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
 
   const mapsUrl = getGoogleMapsSearchUrl(event);
   const fee = formatFee(event.fee_amount);
+  const terms = [
+    fee && `每人 ${fee}`,
+    event.min_age !== null && `${event.min_age} 歲以上`,
+    event.invite_only && "僅限受邀",
+  ].filter(Boolean);
   const place = [event.location_name, event.location_address].filter(Boolean).join("　");
 
   return (
@@ -111,7 +218,7 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
         <h1>{event.title}</h1>
         <p className="lead">{formatWhen(event.starts_at, event.ends_at)}</p>
         {place && <p className="lead">{mapsUrl ? <a href={mapsUrl} target="_blank" rel="noreferrer">{place}</a> : place}</p>}
-        {fee && <p className="lead">每人 {fee}</p>}
+        {terms.length > 0 && <p className="lead">{terms.join("　")}</p>}
       </header>
 
       <section className="stack">
@@ -132,7 +239,10 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
         {seat.kind === "ended" && <p className="lead">這場聚會已結束</p>}
         {seat.kind === "closed" && <p className="lead">報名已截止</p>}
 
-        {seat.kind === "open" && attendance.status === "ready" && (
+        {attendance.status === "error" && <LoadError retry={reload} />}
+        {attendance.status === "ready" && attendance.stale && <LoadError retry={reload}>讀不到最新狀態。</LoadError>}
+
+        {seat.kind === "open" && current && (
           <form className="stack" onSubmit={handleRegister}>
             {userId && <EventFields fields={fields} answers={answers} onChange={(key, value) => setAnswers((previous) => ({ ...previous, [key]: value }))} />}
             {answerError && <p className="error" role="alert">{answerError}</p>}
@@ -140,27 +250,27 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
           </form>
         )}
 
-        {(seat.kind === "going" || seat.kind === "awaiting_host" || seat.kind === "waitlisted") && (
+        {current && (seat.kind === "going" || seat.kind === "awaiting_host" || seat.kind === "waitlisted") && (
           <div className="row">
             <strong>{{ going: "你已報名", awaiting_host: "等主辦確認中", waitlisted: "你在候補名單" }[seat.kind]}</strong>
             {fee && seat.kind === "going" && !seat.registration.payment_declared_at && (
-              <button type="button" className="link" disabled={pending} onClick={() => act("操作失敗，請再試一次。", () => declarePayment(seat.registration.id))}>
+              <button type="button" className="link" disabled={pending} onClick={() => void act("操作失敗，請再試一次。", () => declarePayment(seat.registration.id))}>
                 我已付款
               </button>
             )}
-            <button type="button" className="link" disabled={pending} onClick={() => act("取消失敗，請再試一次。", () => cancelRegistration(seat.registration.id))}>
+            <button type="button" className="link" disabled={pending} onClick={() => void act("取消失敗，請再試一次。", () => cancelRegistration(seat.registration.id))}>
               取消報名
             </button>
           </div>
         )}
 
-        {seat.kind === "offered" && (
+        {current && seat.kind === "offered" && (
           <div className="row">
             <strong>有位子了</strong>
-            <button type="button" className="btn" disabled={pending} onClick={() => act("確認失敗，請再試一次。", () => acceptOffer(seat.registration.id))}>
+            <button type="button" className="btn" disabled={pending} onClick={() => void act("確認失敗，請再試一次。", () => acceptOffer(seat.registration.id))}>
               確認出席
             </button>
-            <button type="button" className="link" disabled={pending} onClick={() => act("操作失敗，請再試一次。", () => declineOffer(seat.registration.id))}>
+            <button type="button" className="link" disabled={pending} onClick={() => void act("操作失敗，請再試一次。", () => declineOffer(seat.registration.id))}>
               不去了
             </button>
           </div>
@@ -196,7 +306,7 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
 
       {isHost && seat.kind !== "cancelled" && (
         <>
-          <Roster eventId={event.id} rows={roster} pending={pending} act={act} />
+          <Roster eventId={event.id} rows={roster} pending={pending || !current} act={act} />
           <button
             type="button"
             className="link"

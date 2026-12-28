@@ -36,6 +36,13 @@ body {
   font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
   font-size: var(--t2);
   line-height: 1.6;
+  /* Titles, names and links are people's own text: break anywhere rather than widen the page. */
+  overflow-wrap: anywhere;
+}
+
+/* Layout classes set display, which would otherwise beat the hidden attribute. */
+[hidden] {
+  display: none !important;
 }
 
 h1,
@@ -240,6 +247,7 @@ button {
 
 input[type="text"],
 input[type="email"],
+input[type="password"],
 input[type="date"],
 select,
 textarea {
@@ -288,7 +296,8 @@ textarea {
   min-width: 0;
 }
 
-.item > :last-child {
+/* The trailing count or actions keep their width; a lone title must still shrink. */
+.item > :last-child:not(:first-child) {
   flex-shrink: 0;
 }
 

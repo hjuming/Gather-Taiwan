@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countSeats, seatState } from "./event-state";
+import { countHeld, countSeats, seatState } from "./event-state";
 import type { RegistrationRow, RegistrationStatus } from "./types";
 
 const event = {
@@ -9,6 +9,8 @@ const event = {
   registration_opens_at: null,
   registration_closes_at: null,
   capacity: 2,
+  invite_reserved_seats: null,
+  invite_pool_released_at: null,
 };
 const before = new Date("2026-08-01T00:00:00.000Z");
 
@@ -31,7 +33,26 @@ describe("seatState", () => {
     expect(seatState(event, null, 1, before)).toEqual({ kind: "open", full: false });
     expect(seatState(event, null, 2, before)).toEqual({ kind: "open", full: true });
     expect(seatState({ ...event, capacity: null }, null, 99, before)).toEqual({ kind: "open", full: false });
-    expect(seatState(event, null, null, before)).toEqual({ kind: "open", full: false });
+  });
+
+  it("does not guess when it cannot know how a sign-up would be seated", () => {
+    // Held seats hidden from this visitor.
+    expect(seatState(event, null, null, before)).toEqual({ kind: "open", full: null });
+    // A reserved invite pool: the answer depends on being an invitee.
+    const pooled = { ...event, invite_reserved_seats: 1 };
+    expect(seatState(pooled, null, 0, before)).toEqual({ kind: "open", full: null });
+    expect(seatState(pooled, null, 2, before)).toEqual({ kind: "open", full: null });
+    // Once the pool is released the whole capacity is one pool again.
+    const released = { ...pooled, invite_pool_released_at: "2026-08-05T00:00:00.000Z" };
+    expect(seatState(released, null, 2, before)).toEqual({ kind: "open", full: true });
+    // No capacity means never full, whatever else is unknown.
+    expect(seatState({ ...pooled, capacity: null, invite_reserved_seats: null }, null, null, before)).toEqual({ kind: "open", full: false });
+  });
+
+  it("counts offered and host-pending seats against capacity, as the database does", () => {
+    const rows = [registration("confirmed"), registration("offered"), registration("pending_organizer_confirmation"), registration("waitlisted"), registration("cancelled")];
+    expect(countHeld(rows)).toBe(3);
+    expect(seatState({ ...event, capacity: 3 }, null, countHeld(rows), before)).toEqual({ kind: "open", full: true });
   });
 
   it("closes at the start time and ends at the end time", () => {

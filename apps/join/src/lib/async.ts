@@ -3,27 +3,37 @@ import { useCallback, useEffect, useRef, useState } from "react";
 export type Load<T> =
   | { status: "loading" }
   | { status: "error" }
-  | { status: "ready"; data: T };
+  /** `stale`: the last refresh failed, so `data` may no longer be true. */
+  | { status: "ready"; data: T; stale: boolean };
 
 /**
- * Loads `load()` whenever `key` changes. `reload` refetches in place: the
- * previous data stays on screen until the new data arrives.
+ * Loads `load()` whenever `key` changes. `reload` refetches in place and
+ * resolves to whether it worked: the previous data stays on screen while
+ * it runs, and stays (marked stale) when it fails.
  */
-export function useLoad<T>(key: string | null, load: () => Promise<T>): [Load<T>, () => Promise<void>] {
+export function useLoad<T>(key: string | null, load: () => Promise<T>): [Load<T>, () => Promise<boolean>] {
   const [state, setState] = useState<{ key: string | null; load: Load<T> }>({ key, load: { status: "loading" } });
   const latest = useRef(0);
   const loadRef = useRef(load);
   loadRef.current = load;
 
   const reload = useCallback(async () => {
-    if (key === null) return;
+    if (key === null) return false;
     const run = ++latest.current;
     try {
       const data = await loadRef.current();
-      if (run === latest.current) setState({ key, load: { status: "ready", data } });
+      if (run === latest.current) setState({ key, load: { status: "ready", data, stale: false } });
+      return true;
     } catch (error) {
       console.error(error);
-      if (run === latest.current) setState({ key, load: { status: "error" } });
+      if (run === latest.current) {
+        setState((previous) =>
+          previous.key === key && previous.load.status === "ready"
+            ? { key, load: { ...previous.load, stale: true } }
+            : { key, load: { status: "error" } },
+        );
+      }
+      return false;
     }
   }, [key]);
 
@@ -33,6 +43,9 @@ export function useLoad<T>(key: string | null, load: () => Promise<T>): [Load<T>
 
   return [state.key === key ? state.load : { status: "loading" }, reload];
 }
+
+/** A failure whose message is meant for the person, as is. */
+export class Notice extends Error {}
 
 /** One in-flight action at a time, with the message of the last failure. */
 export function useAction(): {
@@ -49,8 +62,8 @@ export function useAction(): {
     try {
       await action();
     } catch (error) {
-      console.error(error);
-      setError(failureMessage);
+      if (!(error instanceof Notice)) console.error(error);
+      setError(error instanceof Notice ? error.message : failureMessage);
     } finally {
       setPending(false);
     }

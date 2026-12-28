@@ -32,7 +32,8 @@ feed，兩者都需要正式環境的 secrets）。開 `http://localhost:5173/ap
 
 不需要 Supabase 也能驗證 migration：在任一 PostgreSQL 16 上依序套用
 `scripts/local-postgres-shim.sql`、`supabase/migrations/*.sql`，再跑
-`psql -f scripts/verify-event-headcounts.sql`（自我斷言，失敗即非零結束）。CI 的
+`psql -f scripts/verify-event-headcounts.sql`、`psql -f scripts/verify-review-fixes.sql`
+與 `bash scripts/verify-seat-race.sh`（皆自我斷言，失敗即非零結束）。CI 的
 `database` job 就是這樣跑。
 
 ## 2026-12-28 新版介面與出席人數
@@ -43,6 +44,27 @@ feed，兩者都需要正式環境的 secrets）。開 `http://localhost:5173/ap
   其餘功能不受影響（`getHeadcounts` 查不到函式時回傳空結果）。套用仍須走下方
   Migration 規則與雲端 DB Gate。
 - 新建立的聚會一律 `roster_show_capacity = true`；既有聚會維持原值。
+
+## 2026-12-28 PR #5 審查退修
+
+新增三份 migration，**皆未套用到雲端**，須依序接在 `20261228010000` 之後：
+
+1. `20261228020000_register_for_event_answers.sql`：帶自訂欄位答案報名會失敗
+   （`field_key` 歧義 42702；補上後又因答案未寫入 `event_id` 而 23502）。
+2. `20261228030000_event_fields_host_write_grant.sql`：主辦人寫入 `event_fields`
+   會因 CHECK 用到的函式未授權而被拒。
+3. `20261228040000_event_headcounts_held.sql`：`event_headcounts()` 多回傳 `held`
+   （offered＋待主辦確認＋confirmed），頁面用它判斷「我要參加／排候補」，與席次引擎一致。
+
+前端對應行為：
+
+- 看不到的聚會（私密、撤邀後）不列入「我的聚會」，也不影響其他聚會。
+- 建立聚會只用 owner／admin 身分；有多個時必須自己選。
+- 讀取失敗一律原地「重試」；動作送出後一定回讀名單，回讀失敗時不再提供動作，
+  只提供「重試」，避免重複送出。報名在同一份答案下重送會沿用同一個 idempotency key。
+- supabase-js 會自動重試失敗的讀取（GET），所以畫面上的讀取錯誤代表重試後仍失敗。
+- 已知限制：資料庫沒有讓使用者填生日的入口（`users.birth_date` 不開放更新），
+  有年齡限制的聚會目前只能看到「N 歲以上」與被拒原因，無法線上補資料。
 
 有真 PostgreSQL URL 時執行 P1-02 schema 行為 gate：
 

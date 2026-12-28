@@ -57,7 +57,6 @@ describe("Worker asset response security headers", () => {
     const [eventsUrl, eventsInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(eventsUrl).toContain("status=eq.published");
     expect(eventsUrl).toContain("visibility=eq.public");
-    expect(eventsUrl).toContain("ends_at=gte.");
     expect(eventsInit.headers).toMatchObject({ apikey: "sb_publishable_test" });
     const [, countsInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
     expect(JSON.parse(String(countsInit.body))).toEqual({ p_event_ids: [publicEvent.id] });
@@ -74,6 +73,55 @@ describe("Worker asset response security headers", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject([{ slug: "event-20260817-qwq", going: null }]);
+  });
+
+  it.each([
+    ["the connection drops", () => Promise.reject(new TypeError("network down"))],
+    ["the body is not JSON", () => Promise.resolve(new Response("<html>bad gateway</html>", { status: 200 }))],
+    ["the body is not a list", () => Promise.resolve(json({ message: "unexpected" }))],
+  ])("still lists public events, with unknown counts, when %s on the count lookup", async (_label, countReply) => {
+    vi.stubGlobal("fetch", vi.fn((url: string) =>
+      url.includes("/rpc/event_headcounts") ? countReply() : Promise.resolve(json([publicEvent]))));
+
+    const response = await worker.fetch(
+      new Request("https://gather.wedopr.com/app/api/public-events"),
+      publicEventsEnv,
+    );
+
+    expect(response.status).toBe(200);
+    // Unknown must stay null: 0 would claim nobody is coming.
+    expect(await response.json()).toMatchObject([{ slug: "event-20260817-qwq", going: null }]);
+  });
+
+  it.each([
+    ["the connection drops", () => Promise.reject(new TypeError("network down"))],
+    ["the body is not JSON", () => Promise.resolve(new Response("<html>bad gateway</html>", { status: 200 }))],
+  ])("answers 502, not an empty list, when %s on the events lookup", async (_label, eventsReply) => {
+    vi.stubGlobal("fetch", vi.fn(() => eventsReply()));
+
+    const response = await worker.fetch(
+      new Request("https://gather.wedopr.com/app/api/public-events"),
+      publicEventsEnv,
+    );
+
+    expect(response.status).toBe(502);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({ error: "public_events_unavailable" });
+  });
+
+  it("lists only gatherings that still take sign-ups", async () => {
+    const fetchMock = vi.fn(async (url: string) => (url.includes("/rpc/") ? json([]) : json([publicEvent])));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await worker.fetch(new Request("https://gather.wedopr.com/app/api/public-events"), publicEventsEnv);
+
+    const query = new URL((fetchMock.mock.calls[0] as unknown as [string])[0]).searchParams;
+    expect(query.get("status")).toBe("eq.published");
+    // Same three conditions as event_registration_is_open().
+    expect(query.get("starts_at")).toMatch(/^gt\./);
+    expect(query.get("and")).toMatch(
+      /^\(or\(registration_opens_at\.is\.null,registration_opens_at\.lte\.[^,)"]+\),or\(registration_closes_at\.is\.null,registration_closes_at\.gt\.[^,)"]+\)\)$/,
+    );
   });
 
   it("does not accept writes on the public map endpoint", async () => {

@@ -7,7 +7,8 @@ import type { EventFieldRow, EventRow, Headcount, RegistrationRow } from "./type
 const EVENT_COLUMNS =
   "id, organizer_id, slug, title, description, status, visibility, starts_at, ends_at, " +
   "registration_opens_at, registration_closes_at, location_name, location_address, " +
-  "capacity, fee_amount, payment_instructions";
+  "capacity, fee_amount, payment_instructions, confirmation_mode, invite_only, min_age, " +
+  "invite_reserved_seats, invite_pool_released_at";
 
 /** Reads the stored session; unlike auth.getUser() this makes no request. */
 async function currentUser() {
@@ -72,19 +73,35 @@ export async function isEventHost(organizerId: string): Promise<boolean> {
   return Boolean(await call("is_organizer_admin", { p_organizer_id: organizerId }));
 }
 
+/** event_headcounts() refuses more than this many ids in one call. */
+const HEADCOUNT_BATCH = 100;
+
 /**
- * Seat counts per event. Events whose count the caller may not see are
- * absent from the result. A failed lookup also yields no counts, so pages
- * still work against a database that predates event_headcounts().
+ * Seat counts per event, asked for in batches. An event is absent from the
+ * result when the caller may not see its count or when its batch failed,
+ * so "no entry" always means "unknown", never "nobody".
  */
 export async function getHeadcounts(eventIds: string[]): Promise<Map<string, Headcount>> {
   const counts = new Map<string, Headcount>();
-  if (eventIds.length === 0) return counts;
-  const { data, error } = await supabase.rpc("event_headcounts", { p_event_ids: eventIds });
-  if (error) return counts;
-  for (const row of data as ({ event_id: string } & Headcount)[]) {
-    counts.set(row.event_id, { going: row.going, waitlisted: row.waitlisted });
+  const unique = [...new Set(eventIds)];
+  const batches: string[][] = [];
+  for (let start = 0; start < unique.length; start += HEADCOUNT_BATCH) {
+    batches.push(unique.slice(start, start + HEADCOUNT_BATCH));
   }
+
+  await Promise.all(
+    batches.map(async (batch) => {
+      const { data, error } = await supabase.rpc("event_headcounts", { p_event_ids: batch });
+      if (error || !Array.isArray(data)) return;
+      for (const row of data as { event_id: string; going: number; waitlisted: number; held?: number }[]) {
+        counts.set(row.event_id, {
+          going: row.going,
+          waitlisted: row.waitlisted,
+          held: typeof row.held === "number" ? row.held : null,
+        });
+      }
+    }),
+  );
   return counts;
 }
 
@@ -116,7 +133,12 @@ export async function getMyGatherings(): Promise<MyGatherings> {
       .in("status", ["offered", "pending_organizer_confirmation", "confirmed", "waitlisted"])
       .then(({ data, error }) => {
         if (error) throw error;
-        return data as unknown as MyGatherings["attending"];
+        // A registration outlives the caller's right to see its event (a
+        // private gathering after the invite is revoked): the row comes
+        // back with no event. Such rows are not listed.
+        return (data as unknown as (RegistrationRow & { events: EventRow | null })[]).filter(
+          (row): row is MyGatherings["attending"][number] => row.events !== null,
+        );
       }),
   ]);
 
@@ -138,14 +160,37 @@ async function getMyOrganizerIds(userId: string): Promise<string[]> {
   return (data as { organizer_id: string }[]).map((row) => row.organizer_id);
 }
 
-/** The caller's host identity, created from their display name on first use. */
-async function ensureOrganizerId(): Promise<string> {
-  const user = await currentUser();
-  if (!user) throw new Error("not signed in");
-  const [existing] = await getMyOrganizerIds(user.id);
-  if (existing) return existing;
+export interface HostIdentity {
+  id: string;
+  name: string;
+}
 
-  const { data: profile } = await supabase.from("users").select("display_name").eq("id", user.id).maybeSingle();
+/**
+ * The organizers the caller may create gatherings for: owner or admin,
+ * oldest membership first. Staff can see an organizer's events but the
+ * database refuses their inserts, so they are not offered here.
+ */
+export async function getHostIdentities(): Promise<HostIdentity[]> {
+  const user = await currentUser();
+  if (!user) return [];
+  const { data, error } = await supabase
+    .from("organizer_members")
+    .select("organizer_id, organizers(display_name)")
+    .eq("user_id", user.id)
+    .in("role", ["owner", "admin"])
+    .is("revoked_at", null)
+    .order("created_at", { ascending: true })
+    .order("organizer_id", { ascending: true });
+  if (error) throw error;
+  return (data as unknown as { organizer_id: string; organizers: { display_name: string } | null }[]).map((row) => ({
+    id: row.organizer_id,
+    name: row.organizers?.display_name ?? "主辦人",
+  }));
+}
+
+/** A first-time host gets an organizer named after their profile. */
+async function createOwnOrganizer(userId: string): Promise<string> {
+  const { data: profile } = await supabase.from("users").select("display_name").eq("id", userId).maybeSingle();
   const name = (profile as { display_name?: string } | null)?.display_name?.trim() || "主辦人";
   return (await call("create_organizer", { p_slug: createSlug(name, "host", 63), p_display_name: name })) as string;
 }
@@ -163,10 +208,11 @@ export interface NewEvent {
   listed: boolean;
 }
 
-export async function createEvent(input: NewEvent, slug: string): Promise<string> {
+/** `hostId` is one of getHostIdentities(); null means the caller has none yet. */
+export async function createEvent(input: NewEvent, slug: string, hostId: string | null): Promise<string> {
   const user = await currentUser();
   if (!user) throw new Error("not signed in");
-  const organizerId = await ensureOrganizerId();
+  const organizerId = hostId ?? (await createOwnOrganizer(user.id));
 
   const { error } = await supabase.from("events").insert({
     organizer_id: organizerId,
@@ -190,12 +236,34 @@ export async function createEvent(input: NewEvent, slug: string): Promise<string
   return slug;
 }
 
-export async function registerForEvent(eventId: string, answers: Record<string, unknown>): Promise<void> {
+/**
+ * `idempotencyKey` must stay the same when the same answers are sent again,
+ * so a retry after a lost response returns the first registration.
+ */
+export async function registerForEvent(
+  eventId: string,
+  answers: Record<string, unknown>,
+  idempotencyKey: string,
+): Promise<void> {
   await call("register_for_event", {
     p_event_id: eventId,
-    p_idempotency_key: crypto.randomUUID(),
+    p_idempotency_key: idempotencyKey,
     p_answers: answers,
   });
+}
+
+/** True when the password unlocked the gathering for the signed-in caller. */
+export async function unlockEvent(slug: string, password: string): Promise<boolean> {
+  return Boolean(await call("verify_event_password_by_slug", { p_slug: slug, p_password: password }));
+}
+
+/**
+ * Whether the server answered and said no. Anything else (no connection, a
+ * gateway error) leaves the outcome unknown: the request may have landed.
+ */
+export function wasRefused(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && code !== "";
 }
 
 export async function cancelRegistration(registrationId: string): Promise<void> {

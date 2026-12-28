@@ -34,6 +34,7 @@ export interface EventRow {
   description: string | null;
   status: EventStatus;
   visibility: "public" | "unlisted" | "private";
+  confirmation_mode: "instant" | "organizer_confirmed";
   starts_at: string;
   ends_at: string;
   registration_opens_at: string | null;
@@ -43,6 +44,10 @@ export interface EventRow {
   capacity: number | null;
   fee_amount: string;
   payment_instructions: string | null;
+  invite_only: boolean;
+  min_age: number | null;
+  invite_reserved_seats: number | null;
+  invite_pool_released_at: string | null;
 }
 
 export interface EventFieldRow {
@@ -71,4 +76,6 @@ export interface RegistrationRow {
 export interface Headcount {
   going: number;
   waitlisted: number;
+  /** Seats the engine counts against capacity; null from a database that does not report it. */
+  held: number | null;
 }

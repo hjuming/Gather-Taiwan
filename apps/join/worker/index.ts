@@ -68,23 +68,37 @@ async function handlePublicEvents(request: Request, env: Env): Promise<Response>
     apikey: env.SUPABASE_PUBLISHABLE_KEY ?? FALLBACK_PUBLISHABLE_KEY,
     Accept: "application/json",
   };
+  // "Open for sign-up", the same three conditions as the database's
+  // event_registration_is_open(): a gathering whose sign-up has closed is
+  // not something to invite people to, even before it ends.
+  // An ISO timestamp has no "," or ")", so it needs no quoting inside and=().
+  const now = new Date().toISOString();
   const query = new URLSearchParams({
     select: "id,slug,title,starts_at,ends_at,location_name,location_address,capacity",
     status: "eq.published",
     visibility: "eq.public",
-    ends_at: `gte.${new Date().toISOString()}`,
+    starts_at: `gt.${now}`,
+    and:
+      `(or(registration_opens_at.is.null,registration_opens_at.lte.${now}),` +
+      `or(registration_closes_at.is.null,registration_closes_at.gt.${now}))`,
     order: "starts_at.asc",
     limit: "24",
   });
-  const response = await fetch(`${env.SUPABASE_URL}/rest/v1/events?${query.toString()}`, { headers });
-  if (!response.ok) {
+
+  // Any failure here is "unavailable", never an empty list: the page must be
+  // able to tell "no gatherings" from "could not find out".
+  let rows: Record<string, unknown>[];
+  try {
+    const response = await fetch(`${env.SUPABASE_URL}/rest/v1/events?${query.toString()}`, { headers });
+    const payload = response.ok ? ((await response.json()) as unknown) : null;
+    if (!Array.isArray(payload)) throw new Error("events lookup failed");
+    rows = payload as Record<string, unknown>[];
+  } catch {
     return new Response(JSON.stringify({ error: "public_events_unavailable" }), {
       status: 502,
       headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
     });
   }
-  const payload = (await response.json()) as unknown;
-  const rows = (Array.isArray(payload) ? payload : []) as Record<string, unknown>[];
   const going = await fetchGoing(env, headers, rows.map((row) => row.id).filter((id) => typeof id === "string"));
 
   const text = (value: unknown) => (typeof value === "string" ? value : "");
@@ -109,19 +123,27 @@ async function handlePublicEvents(request: Request, env: Env): Promise<Response>
   });
 }
 
-/** Attendance per event id; empty when the count is unavailable, so the feed still loads. */
+/**
+ * Attendance per event id. The count is an extra: whatever goes wrong with
+ * it, the events are still listed, with the count unknown (absent here,
+ * null in the response) rather than 0.
+ */
 async function fetchGoing(env: Env, headers: Record<string, string>, eventIds: string[]): Promise<Map<string, number>> {
   const going = new Map<string, number>();
   if (eventIds.length === 0) return going;
-  const response = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/event_headcounts`, {
-    method: "POST",
-    headers: { ...headers, "Content-Type": "application/json" },
-    body: JSON.stringify({ p_event_ids: eventIds }),
-  });
-  if (!response.ok) return going;
-  const payload = (await response.json()) as unknown;
-  for (const row of (Array.isArray(payload) ? payload : []) as Record<string, unknown>[]) {
-    if (typeof row.event_id === "string" && typeof row.going === "number") going.set(row.event_id, row.going);
+  try {
+    const response = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/event_headcounts`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ p_event_ids: eventIds }),
+    });
+    if (!response.ok) return going;
+    const payload = (await response.json()) as unknown;
+    for (const row of (Array.isArray(payload) ? payload : []) as Record<string, unknown>[]) {
+      if (typeof row.event_id === "string" && typeof row.going === "number") going.set(row.event_id, row.going);
+    }
+  } catch {
+    going.clear();
   }
   return going;
 }

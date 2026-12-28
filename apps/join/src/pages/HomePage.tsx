@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { getMyGatherings, type MyGatherings } from "../lib/api";
+import LoadError from "../components/LoadError";
 import { useLoad } from "../lib/async";
 import { formatCount, formatWhen } from "../lib/format";
 import { useSession } from "../lib/session";
@@ -19,7 +20,7 @@ function isOver(event: EventRow, now: number): boolean {
 
 export default function HomePage() {
   const { session, loading } = useSession();
-  const [gatherings] = useLoad(session ? session.user.id : null, getMyGatherings);
+  const [gatherings, reload] = useLoad(session ? session.user.id : null, getMyGatherings);
 
   if (loading) return null;
 
@@ -38,7 +39,7 @@ export default function HomePage() {
         <h1>我的聚會</h1>
         <Link to="/events/new" className="btn">發起一場聚會</Link>
       </div>
-      {gatherings.status === "error" && <p className="error" role="alert">讀取失敗，請重新整理。</p>}
+      {gatherings.status === "error" && <LoadError retry={reload} />}
       {gatherings.status === "ready" && <Gatherings {...gatherings.data} />}
       <button type="button" className="link" onClick={() => supabase.auth.signOut()}>登出</button>
     </>

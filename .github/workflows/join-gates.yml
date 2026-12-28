@@ -71,6 +71,10 @@ jobs:
           for f in supabase/migrations/*.sql; do psql -q -v ON_ERROR_STOP=1 -f "$f"; done
       - name: Verify attendance counts and who may see them
         run: psql -f scripts/verify-event-headcounts.sql
+      - name: Verify sign-up answers, host roles, held seats and revoked invites
+        run: psql -f scripts/verify-review-fixes.sql
+      - name: Verify seats stay consistent under concurrent sign-ups and cancellations
+        run: bash scripts/verify-seat-race.sh
   local-supabase:
     runs-on: ubuntu-latest
     defaults:

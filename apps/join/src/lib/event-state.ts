@@ -11,18 +11,26 @@ export type SeatState =
   | { kind: "awaiting_host"; registration: RegistrationRow }
   | { kind: "waitlisted"; registration: RegistrationRow }
   | { kind: "offered"; registration: RegistrationRow }
-  | { kind: "open"; full: boolean }
+  /** `full`: true = a new sign-up is waitlisted, false = it gets a seat, null = cannot tell from here. */
+  | { kind: "open"; full: boolean | null }
   | { kind: "closed" };
 
 type EventTiming = Pick<
   EventRow,
-  "status" | "starts_at" | "ends_at" | "registration_opens_at" | "registration_closes_at" | "capacity"
+  | "status"
+  | "starts_at"
+  | "ends_at"
+  | "registration_opens_at"
+  | "registration_closes_at"
+  | "capacity"
+  | "invite_reserved_seats"
+  | "invite_pool_released_at"
 >;
 
 export function seatState(
   event: EventTiming,
   mine: RegistrationRow | null,
-  going: number | null,
+  held: number | null,
   now: Date,
 ): SeatState {
   if (event.status === "cancelled") return { kind: "cancelled" };
@@ -40,7 +48,25 @@ export function seatState(
   const closes = new Date(event.registration_closes_at ?? event.starts_at);
   if (event.status !== "published" || (opens && now < opens) || now >= closes) return { kind: "closed" };
 
-  return { kind: "open", full: event.capacity !== null && going !== null && going >= event.capacity };
+  return { kind: "open", full: isFull(event, held) };
+}
+
+/**
+ * Mirrors register_for_event: a sign-up is waitlisted once the seats that
+ * are offered, awaiting the host or confirmed reach the capacity. While an
+ * invite pool is reserved the answer depends on whether the caller is an
+ * invitee, which the page cannot know, so it does not guess.
+ */
+function isFull(event: EventTiming, held: number | null): boolean | null {
+  if (event.capacity === null) return false;
+  if (event.invite_reserved_seats !== null && event.invite_pool_released_at === null) return null;
+  if (held === null) return null;
+  return held >= event.capacity;
+}
+
+/** Seats counted against capacity, from a full roster. */
+export function countHeld(rows: RegistrationRow[]): number {
+  return countSeats(rows, "offered") + countSeats(rows, "pending_organizer_confirmation") + countSeats(rows, "confirmed");
 }
 
 export function countSeats(rows: RegistrationRow[], status: RegistrationRow["status"]): number {

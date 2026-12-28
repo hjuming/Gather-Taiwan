@@ -137,16 +137,53 @@ export function createBackend() {
   return {
     users: [HOST, GUEST],
     organizers: [{ id: ORGANIZER_ID, slug: "aming", display_name: HOST.name, owner: HOST.id }],
+    // Extra organizer_members rows: { organizer_id, user_id, role, created_at }.
+    memberships: [],
     events: [rechao, breakfast, past],
     registrations,
+    // event_fields rows and the answers register_for_event stored.
+    fields: [],
+    answers: [],
+    // "<userId>:<eventId>" pairs the user may not see (private, not invited).
+    hidden: new Set(),
+    // slug -> password that lifts `hidden` for whoever enters it.
+    passwords: {},
+    idempotency: new Map(),
+    // Faults to inject, first match wins: { on: "GET /rest/v1/event_fields",
+    // times: 99, kind: "status" | "abort" | "lost" }. Reads are retried by
+    // the client, so a read fault has to outlast the retries to be seen. "lost" runs the request
+    // and then drops the response, as a connection cut on the way back would.
+    faults: [],
     requests: [],
   };
+}
+
+export const ORGANIZER = ORGANIZER_ID;
+export { makeEvent, makeRegistration, nextId };
+
+function roleIn(state, organizerId, userId) {
+  if (state.organizers.some((o) => o.id === organizerId && o.owner === userId)) return "owner";
+  return state.memberships.find((m) => m.organizer_id === organizerId && m.user_id === userId)?.role ?? null;
+}
+const isAdmin = (state, organizerId, userId) => ["owner", "admin"].includes(roleIn(state, organizerId, userId));
+const canSee = (state, event, userId) => !state.hidden.has(`${userId}:${event.id}`);
+
+/** A PostgREST error reply, as { status, body }. */
+class Refusal extends Error {
+  constructor(code, message, status = 400) {
+    super(message);
+    this.reply = { status, body: { code, message, details: null, hint: null } };
+  }
 }
 
 function headcount(state, eventId) {
   const rows = state.registrations.filter((row) => row.event_id === eventId);
   const seats = (status) => rows.filter((row) => row.status === status).reduce((sum, row) => sum + row.seats, 0);
-  return { going: seats("confirmed"), waitlisted: seats("waitlisted") };
+  return {
+    going: seats("confirmed"),
+    waitlisted: seats("waitlisted"),
+    held: seats("confirmed") + seats("offered") + seats("pending_organizer_confirmation"),
+  };
 }
 
 function parseFilters(url) {
@@ -166,29 +203,39 @@ function parseFilters(url) {
 }
 
 function tableRows(state, table, userId) {
-  if (table === "events") return state.events;
-  if (table === "event_fields") return [];
+  if (table === "events") return state.events.filter((event) => canSee(state, event, userId));
+  if (table === "event_fields") {
+    return state.fields.filter((field) => {
+      const event = state.events.find((candidate) => candidate.id === field.event_id);
+      return event && canSee(state, event, userId);
+    });
+  }
   if (table === "users") return state.users.filter((user) => user.id === userId);
   if (table === "organizer_members") {
-    return state.organizers
+    const owned = state.organizers
       .filter((organizer) => organizer.owner === userId)
-      .map((organizer) => ({
-        organizer_id: organizer.id,
-        user_id: userId,
-        role: "owner",
+      .map((organizer) => ({ organizer_id: organizer.id, user_id: userId, role: "owner", created_at: "2026-01-01T00:00:00Z" }));
+    return [...state.memberships.filter((member) => member.user_id === userId), ...owned].map((member) => {
+      const organizer = state.organizers.find((candidate) => candidate.id === member.organizer_id);
+      return {
         revoked_at: null,
+        ...member,
         organizers: { id: organizer.id, slug: organizer.slug, display_name: organizer.display_name },
-      }));
+      };
+    });
   }
   if (table === "registrations") {
     const hosted = new Set(
-      state.events
-        .filter((event) => state.organizers.some((o) => o.id === event.organizer_id && o.owner === userId))
-        .map((event) => event.id),
+      state.events.filter((event) => roleIn(state, event.organizer_id, userId)).map((event) => event.id),
     );
+    // Like RLS: your own registration stays readable after the event itself
+    // stops being visible to you, and the embedded event is then null.
     return state.registrations
       .filter((row) => row.user_id === userId || hosted.has(row.event_id))
-      .map((row) => ({ ...row, events: state.events.find((event) => event.id === row.event_id) }));
+      .map((row) => {
+        const event = state.events.find((candidate) => candidate.id === row.event_id);
+        return { ...row, events: event && canSee(state, event, userId) ? event : null };
+      });
   }
   return [];
 }
@@ -197,35 +244,72 @@ function rpc(state, name, args, userId) {
   const user = state.users.find((candidate) => candidate.id === userId);
   const isHostOf = (eventId) => {
     const event = state.events.find((candidate) => candidate.id === eventId);
-    return Boolean(event && state.organizers.some((o) => o.id === event.organizer_id && o.owner === userId));
+    return Boolean(event && roleIn(state, event.organizer_id, userId));
   };
   const registration = (id) => state.registrations.find((row) => row.id === id);
 
   switch (name) {
     case "is_organizer_admin":
-      return state.organizers.some((o) => o.id === args.p_organizer_id && o.owner === userId);
+      return isAdmin(state, args.p_organizer_id, userId);
     case "event_headcounts":
-      // Mirrors the SQL: hosts always get a count, others only when shared.
+      // Mirrors the SQL: at most 100 ids; hosts always get a count, others
+      // only when the event shares it and they can see the event.
+      if (args.p_event_ids.length > 100) return [];
       return state.events
-        .filter((event) => args.p_event_ids.includes(event.id) && (isHostOf(event.id) || event.roster_show_capacity))
+        .filter(
+          (event) =>
+            args.p_event_ids.includes(event.id) &&
+            (isHostOf(event.id) || (event.roster_show_capacity && canSee(state, event, userId))),
+        )
         .map((event) => ({ event_id: event.id, ...headcount(state, event.id) }));
+    case "verify_event_password_by_slug": {
+      const event = state.events.find((candidate) => candidate.slug === args.p_slug);
+      if (!event || state.passwords[args.p_slug] !== args.p_password) return false;
+      state.hidden.delete(`${userId}:${event.id}`);
+      return true;
+    }
     case "create_organizer": {
       const id = nextId();
       state.organizers.push({ id, slug: args.p_slug, display_name: args.p_display_name, owner: userId });
       return id;
     }
     case "register_for_event": {
+      // The checks of the SQL function, in its order, with its messages.
+      const replay = state.idempotency.get(`${userId}:${args.p_idempotency_key}`);
+      if (replay) return replay;
       const event = state.events.find((candidate) => candidate.id === args.p_event_id);
-      const full = event.capacity != null && headcount(state, event.id).going >= event.capacity;
+      if (!event) throw new Refusal("P0002", "event not found");
+      if (event.status !== "published" || new Date(event.registration_closes_at ?? event.starts_at) <= new Date()) {
+        throw new Refusal("55000", "registration is not open for this event");
+      }
+      if (event.invite_only) throw new Refusal("42501", "this event requires an invitation", 403);
+      if (event.min_age != null) throw new Refusal("22023", "a birth date is required to register for this event");
+      if (state.registrations.some((row) => row.event_id === event.id && row.user_id === userId && ACTIVE.includes(row.status))) {
+        throw new Refusal("23505", "an active registration already exists", 409);
+      }
+      const answers = args.p_answers ?? {};
+      const fields = state.fields.filter((field) => field.event_id === event.id);
+      if (fields.some((field) => field.is_required && !(field.field_key in answers))) {
+        throw new Refusal("22023", "a required field is missing an answer");
+      }
+      const full = event.capacity != null && headcount(state, event.id).held >= event.capacity;
+      const seated = event.confirmation_mode === "instant" ? "confirmed" : "pending_organizer_confirmation";
       const row = makeRegistration(event, {
         user_id: userId,
         display_name_snapshot: user?.name ?? null,
-        status: full ? "waitlisted" : "confirmed",
+        status: full ? "waitlisted" : seated,
         waitlisted_at: full ? new Date().toISOString() : null,
       });
       state.registrations.push(row);
+      for (const field of fields) {
+        if (field.field_key in answers) state.answers.push({ registration_id: row.id, field_key: field.field_key, value: answers[field.field_key] });
+      }
+      state.idempotency.set(`${userId}:${args.p_idempotency_key}`, row.id);
       return row.id;
     }
+    case "declare_payment_for_registration":
+      registration(args.p_registration_id).payment_declared_at = new Date().toISOString();
+      return null;
     case "cancel_registration":
       registration(args.p_registration_id).status = "cancelled";
       return null;
@@ -289,11 +373,13 @@ export async function installBackend(page, state, { user = HOST, latency = 0 } =
     state.requests.push(`${method} ${url.pathname}`);
     if (latency) await new Promise((resolve) => setTimeout(resolve, latency));
 
+    // supabase-js retries failed reads by itself; Retry-After: 0 keeps an
+    // injected 503 from costing the test its back-off seconds.
     const json = (body, status = 200) =>
       route.fulfill({
         status,
         contentType: "application/json",
-        headers: { "access-control-allow-origin": "*" },
+        headers: { "access-control-allow-origin": "*", "access-control-expose-headers": "retry-after", "retry-after": "0" },
         body: JSON.stringify(body),
       });
 
@@ -311,6 +397,11 @@ export async function installBackend(page, state, { user = HOST, latency = 0 } =
     const authorization = request.headers().authorization ?? "";
     const userId = subjectOf(authorization);
 
+    const fault = state.faults.find((candidate) => candidate.times > 0 && `${method} ${url.pathname}`.includes(candidate.on));
+    if (fault) fault.times -= 1;
+    if (fault?.kind === "status") return json({ message: "upstream unavailable" }, 503);
+    if (fault?.kind === "abort") return route.abort("connectionreset");
+
     if (url.pathname === "/auth/v1/user") {
       const current = state.users.find((candidate) => candidate.id === userId);
       return current ? json(sessionFor(current).user) : json({ msg: "invalid" }, 401);
@@ -322,12 +413,25 @@ export async function installBackend(page, state, { user = HOST, latency = 0 } =
     if (url.pathname.startsWith("/auth/v1/")) return json(user ? sessionFor(user) : {});
 
     const rpcMatch = url.pathname.match(/^\/rest\/v1\/rpc\/(.+)$/);
-    if (rpcMatch) return json(rpc(state, rpcMatch[1], request.postDataJSON() ?? {}, userId));
+    if (rpcMatch) {
+      let result;
+      try {
+        result = rpc(state, rpcMatch[1], request.postDataJSON() ?? {}, userId);
+      } catch (error) {
+        if (!(error instanceof Refusal)) throw error;
+        return json(error.reply.body, error.reply.status);
+      }
+      return fault?.kind === "lost" ? route.abort("connectionreset") : json(result);
+    }
 
     const table = url.pathname.replace("/rest/v1/", "");
     const wantsObject = (request.headers().accept ?? "").includes("vnd.pgrst.object");
 
     if (method === "POST" && table === "events") {
+      // Like the events_insert_admin policy: staff may not create.
+      if (!isAdmin(state, request.postDataJSON().organizer_id, userId)) {
+        return json({ code: "42501", message: 'new row violates row-level security policy for table "events"' }, 403);
+      }
       const event = makeEvent({ ...request.postDataJSON(), fee_amount: String(request.postDataJSON().fee_amount ?? 0) });
       state.events.push(event);
       return json(wantsObject ? event : [event], 201);
@@ -337,6 +441,10 @@ export async function installBackend(page, state, { user = HOST, latency = 0 } =
     }
 
     const rows = tableRows(state, table, userId).filter(parseFilters(url));
+    for (const term of (url.searchParams.get("order") ?? "").split(",").filter(Boolean).reverse()) {
+      const [column, direction] = term.split(".");
+      rows.sort((a, b) => String(a[column]).localeCompare(String(b[column])) * (direction === "desc" ? -1 : 1));
+    }
     if (wantsObject) return rows.length === 1 ? json(rows[0]) : json({ code: "PGRST116", message: "no rows" }, 406);
     return json(rows);
   });

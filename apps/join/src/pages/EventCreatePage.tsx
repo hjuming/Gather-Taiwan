@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { createEvent } from "../lib/api";
-import { useAction } from "../lib/async";
+import LoadError from "../components/LoadError";
+import { createEvent, getHostIdentities } from "../lib/api";
+import { useAction, useLoad } from "../lib/async";
 import { addDays, defaultEventDate, taipeiToIso } from "../lib/format";
 import { createEventSlug } from "../lib/slug";
 import { useRequireSession } from "../lib/useRequireSession";
@@ -32,6 +33,12 @@ export default function EventCreatePage() {
   const [paymentInstructions, setPaymentInstructions] = useState("");
   const [description, setDescription] = useState("");
   const [listed, setListed] = useState(false);
+  const [chosenHost, setChosenHost] = useState("");
+
+  // Someone who can host for several organizers has to say which one.
+  const [hosts, reloadHosts] = useLoad(session ? `hosts:${session.user.id}` : null, getHostIdentities);
+  const identities = hosts.status === "ready" ? hosts.data : [];
+  const hostId = identities.length === 1 ? identities[0].id : chosenHost || null;
 
   if (!session) return null;
 
@@ -57,6 +64,7 @@ export default function EventCreatePage() {
           listed,
         },
         slug,
+        hostId,
       );
       navigate(`/e/${slug}`);
     });
@@ -65,6 +73,16 @@ export default function EventCreatePage() {
   return (
     <form className="stack" onSubmit={handleSubmit}>
       <h1>發起一場聚會</h1>
+
+      {identities.length > 1 && (
+        <label className="field">
+          主辦身分
+          <select value={chosenHost} onChange={(e) => setChosenHost(e.target.value)} required>
+            <option value="" disabled>請選擇</option>
+            {identities.map((identity) => <option key={identity.id} value={identity.id}>{identity.name}</option>)}
+          </select>
+        </label>
+      )}
 
       <label className="field">
         名稱
@@ -138,7 +156,8 @@ export default function EventCreatePage() {
       </label>
 
       {error && <p className="error" role="alert">{error}</p>}
-      <button type="submit" className="btn" disabled={pending}>建立聚會</button>
+      {hosts.status === "error" && <LoadError retry={reloadHosts} />}
+      <button type="submit" className="btn" disabled={pending || hosts.status !== "ready"}>建立聚會</button>
     </form>
   );
 }
