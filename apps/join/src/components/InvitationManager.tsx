@@ -201,7 +201,6 @@ export default function InvitationManager({
             type="text"
             value={name}
             onChange={(event) => setName(event.target.value)}
-            placeholder="例如：哈蜜瓜"
             maxLength={80}
             disabled={busy}
           />

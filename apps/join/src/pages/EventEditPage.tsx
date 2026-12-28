@@ -223,7 +223,6 @@ export default function EventEditPage() {
     <div className="page page--wide create-page">
       <div className="create-header">
         <div>
-          <p className="eyebrow">編輯聚會</p>
           <h1>{event.title}</h1>
           <p className="hint">時區固定為 {TAIPEI}。</p>
         </div>

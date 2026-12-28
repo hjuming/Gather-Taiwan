@@ -69,7 +69,11 @@ export default function RosterManager({ eventId, capacity }: { eventId: string; 
       setContact("");
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "新增失敗");
+      // No database code means no answer arrived: the entry may be on the
+      // list already, so the list is read again before anyone adds it twice.
+      const refused = typeof (err as { code?: unknown } | null)?.code === "string" && (err as { code: string }).code !== "";
+      await load();
+      setError(refused ? (err instanceof Error ? err.message : "新增失敗") : "沒有收到回應。請先看名單上有沒有這位，再決定要不要重加。");
     } finally {
       setBusy(false);
     }
@@ -233,11 +237,9 @@ export default function RosterManager({ eventId, capacity }: { eventId: string; 
                   <div className="roster-entry__identity">
                     <strong>{name_}</strong>
                     <span className={`status-pill ${row.status === "confirmed" ? "status-pill--confirmed" : ""}`}>{statusLabel(row.status)}</span>
-                    <span className="status-pill status-pill--muted">{isManual ? "手動加入" : "線上報名"}</span>
+                    {isManual && <span className="status-pill status-pill--muted">代填</span>}
                   </div>
-                  <p className="roster-entry__contact">
-                    {row.manual_contact ? `聯絡方式：${row.manual_contact}` : isManual ? "尚未填寫聯絡方式" : "參加者未提供聯絡方式"}
-                  </p>
+                  {row.manual_contact && <p className="roster-entry__contact">{row.manual_contact}</p>}
                   {isManual && (
                     <div className="actions roster-entry__actions">
                       <select value={row.status} onChange={(e) => handleStatusChange(row, e.target.value as RegistrationRow["status"])} disabled={busy} aria-label={`${name_}報名狀態`}>

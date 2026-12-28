@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { classifySignUpFailure, signUpAttempt, SIGN_UP_UNCONFIRMED, type SignUpAttempt } from "../lib/sign-up";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   cancelEvent,
@@ -64,6 +65,9 @@ export default function EventPage() {
   const [fields, setFields] = useState<EventFieldRow[]>([]);
   const [answers, setAnswers] = useState<Record<string, EventAnswer>>({});
   const [myRegistration, setMyRegistration] = useState<RegistrationRow | null>(null);
+  // The idempotency key of the sign-up in progress; see lib/sign-up.ts.
+  const attempt = useRef<SignUpAttempt | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const [isOrganizerAdmin, setIsOrganizerAdmin] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -139,15 +143,38 @@ export default function EventPage() {
     load();
   }, [load]);
 
-  if (sessionLoading || event === null) return null;
+  // Once a registration has been seen the question is settled, also for
+  // the form that comes back after cancelling it.
+  useEffect(() => {
+    if (myRegistration) {
+      setUnconfirmed(false);
+      attempt.current = null;
+    }
+  }, [myRegistration]);
+
+  // Until the gathering has been read there is nothing true to show about
+  // it: no count, no sign-up button. A read that failed says so and can be
+  // tried again, rather than leaving a blank page.
+  if (sessionLoading || event === null) {
+    return (
+      <div className="page">
+        {error ? (
+          <>
+            <div className="banner banner--error" role="alert">沒有讀到聚會：{error}</div>
+            <button type="button" className="btn-secondary" onClick={() => { setError(null); load(); }}>再讀一次</button>
+          </>
+        ) : (
+          <p role="status">正在讀取聚會</p>
+        )}
+      </div>
+    );
+  }
 
   if (event === "not-found") {
     return (
       <div className="page">
         <h1>找不到這個活動</h1>
-        <p style={{ color: "var(--muted)" }}>
-          連結可能失效、活動是私密的、或需要密碼才能查看。
-        </p>
+        <p className="hint">連結可能失效、活動是私密的，或需要密碼。</p>
         <div className="stack card">
           <div className="field">
             <label htmlFor="password">輸入活動密碼</label>
@@ -213,13 +240,38 @@ export default function EventPage() {
       return;
     }
     setError(null);
+    setUnconfirmed(false);
     setBusy(true);
+    const eventId = (event as EventRow).id;
+    attempt.current = signUpAttempt(attempt.current, answers, () => crypto.randomUUID());
     try {
-      await registerForEvent((event as EventRow).id, answers);
+      await registerForEvent(eventId, answers, attempt.current.key);
+      attempt.current = null;
       setNotice("報名已送出");
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "報名失敗");
+      const failure = classifySignUpFailure(err);
+      if (failure.kind === "refused") {
+        attempt.current = null;
+        setError(failure.message);
+        return;
+      }
+      // Already recorded, or no answer came back: what is true is whatever
+      // the registration read says once it has finished. Only then, and
+      // only when it found nothing, is the visitor asked to press again
+      // (the same key goes out, so it cannot register twice).
+      try {
+        const registration = await getMyRegistrationForEvent(eventId);
+        if (registration) {
+          attempt.current = null;
+          setMyRegistration(registration);
+          setNotice("報名已送出");
+        } else {
+          setUnconfirmed(true);
+        }
+      } catch {
+        setError("連線中斷，請再按一次。");
+      }
     } finally {
       setBusy(false);
     }
@@ -425,7 +477,6 @@ export default function EventPage() {
           </button>
           <div className="event-hero__veil" />
           <div className="event-hero__copy">
-            <p className="eyebrow">朋友邀請</p>
             <h1 id="guest-event-title">{guestInvitation.title}</h1>
             <p>{guestInvitation.summary || "相招來聚會"}</p>
           </div>
@@ -727,6 +778,7 @@ export default function EventPage() {
                   ))}
                 </div>
               )}
+              {unconfirmed && <div className="banner banner--error" role="alert">{SIGN_UP_UNCONFIRMED}</div>}
               <button type="submit" className="btn-primary event-register__cta" disabled={busy}>{busy ? "送出中…" : session ? "我要報名" : "登入後報名"}</button>
             </form>
           ) : <p className="hint">目前未開放報名</p>}

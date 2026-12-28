@@ -308,13 +308,40 @@ export async function getMyHostedEvents(): Promise<EventRow[]> {
   return (data as unknown as EventRow[]) ?? [];
 }
 
+export interface Headcount {
+  going: number;
+  waitlisted: number;
+  held: number;
+}
+
+/**
+ * Attendance totals per event id, for gatherings the caller hosts or whose
+ * host shows the numbers. An id missing from the result means "not known",
+ * which is not the same as zero.
+ */
+export async function getHeadcounts(eventIds: string[]): Promise<Map<string, Headcount>> {
+  const counts = new Map<string, Headcount>();
+  if (eventIds.length === 0) return counts;
+  const { data, error } = await supabase.rpc("event_headcounts", { p_event_ids: eventIds.slice(0, 100) });
+  if (error) throw error;
+  for (const row of (data as ({ event_id: string } & Headcount)[]) ?? []) {
+    counts.set(row.event_id, { going: row.going, waitlisted: row.waitlisted, held: row.held });
+  }
+  return counts;
+}
+
+/**
+ * `idempotencyKey` must stay the same when the same answers are sent again
+ * after a lost answer; see lib/sign-up.ts.
+ */
 export async function registerForEvent(
   eventId: string,
   answers: Record<string, unknown> = {},
+  idempotencyKey: string = randomIdempotencyKey(),
 ): Promise<string> {
   const { data, error } = await supabase.rpc("register_for_event", {
     p_event_id: eventId,
-    p_idempotency_key: randomIdempotencyKey(),
+    p_idempotency_key: idempotencyKey,
     p_answers: answers,
   });
   if (error) throw error;

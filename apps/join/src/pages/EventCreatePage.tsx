@@ -1,7 +1,8 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   createEvent,
+  getEventBySlug,
   createOrganizer,
   getMyOrganizers,
   updateEventCover,
@@ -9,7 +10,7 @@ import {
 } from "../lib/api";
 import { useSession } from "../lib/useSession";
 import { createEventSlug, createSlug } from "../lib/slug";
-import { DEFAULT_GATHERING_TYPE, resolveCoverImage } from "../lib/gathering-types";
+import { DEFAULT_GATHERING_TYPE } from "../lib/gathering-types";
 import { useErrorFocus } from "../lib/useErrorFocus";
 import { removeEventCover, uploadEventCover, validateEventCoverFile } from "../lib/event-covers";
 import DateTimeField from "../components/DateTimeField";
@@ -20,7 +21,6 @@ import {
   dateTimePartsToTaipeiIso,
   dateTimePartsToTimestamp,
   daysBetween,
-  formatTaipeiDateTimeRange,
   getDefaultEventDateTime,
   getTaipeiDateTimeParts,
   isValidTime,
@@ -59,21 +59,12 @@ export default function EventCreatePage() {
   // null 代表沿用類型預設圖；主辦人自選後才寫入實際路徑。
   const [coverImageUrl, setCoverImageUrl] = useState<string | null>(null);
   const [coverFile, setCoverFile] = useState<File | null>(null);
-  const [coverFilePreviewUrl, setCoverFilePreviewUrl] = useState<string | null>(null);
 
+  const attempt = useRef<{ form: string; slug: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const errorRef = useErrorFocus(error);
 
-  useEffect(() => {
-    if (!coverFile) {
-      setCoverFilePreviewUrl(null);
-      return;
-    }
-    const objectUrl = URL.createObjectURL(coverFile);
-    setCoverFilePreviewUrl(objectUrl);
-    return () => URL.revokeObjectURL(objectUrl);
-  }, [coverFile]);
 
   useEffect(() => {
     if (!session) return;
@@ -172,7 +163,13 @@ export default function EventCreatePage() {
 
     setBusy(true);
     try {
-      const slug = createEventSlug(title, startsAt.date, 95);
+      // The same form sent again keeps its link, so a gathering whose
+      // "created" answer was lost is found again instead of made twice.
+      const formKey = JSON.stringify([organizerId, title.trim(), startsAt, endsAt]);
+      if (attempt.current?.form !== formKey) {
+        attempt.current = { form: formKey, slug: createEventSlug(title, startsAt.date, 95) };
+      }
+      const slug = attempt.current.slug;
       const event_ = await createEvent({
         organizerId,
         slug,
@@ -208,6 +205,12 @@ export default function EventCreatePage() {
       }
       navigate(`/e/${event_.slug}`);
     } catch (err) {
+      const slug = attempt.current?.slug;
+      const existing = slug ? await getEventBySlug(slug).catch(() => null) : null;
+      if (existing && existing.organizer_id === organizerId) {
+        navigate(`/e/${existing.slug}`);
+        return;
+      }
       setError(err instanceof Error ? err.message : "建立活動失敗");
     } finally {
       setBusy(false);
@@ -217,25 +220,22 @@ export default function EventCreatePage() {
   if (organizers.length === 0) {
     return (
       <div className="page">
-        <p className="eyebrow">先留下一個名字</p>
-        <h1>這場聚會，由誰發起？</h1>
-        <p style={{ color: "var(--muted)" }}>留下一個大家認得的名字，之後每一次相約，都可以沿用。</p>
+        <h1>主辦名稱</h1>
         {error && <div className="banner banner--error">{error}</div>}
         <form className="stack card" onSubmit={handleCreateOrganizer}>
           <div className="field">
-            <label htmlFor="organizerName">主辦名稱</label>
+            <label htmlFor="organizerName">參加者會看到的名字</label>
             <input
               id="organizerName"
               type="text"
               value={newOrganizerName}
               onChange={(event) => setNewOrganizerName(event.target.value)}
-              placeholder="例如：來聚一場 EiMBA 讀書會"
               required
             />
           </div>
           <div className="actions">
             <button type="submit" className="btn-primary" disabled={creatingOrganizer}>
-              {creatingOrganizer ? "準備中…" : "留下這個名字"}
+              {creatingOrganizer ? "儲存中" : "下一步"}
             </button>
           </div>
         </form>
@@ -245,21 +245,7 @@ export default function EventCreatePage() {
 
   return (
     <div className="page page--wide create-page">
-      <header className="create-header">
-        <div>
-          <p className="eyebrow">準備一場聚會</p>
-          <h1>{title.trim() || "新的聚會"}</h1>
-          <p>有些台灣記憶，是從一張桌開始的。先把想見的人，約在同一個時間與地點。</p>
-        </div>
-        <span className="create-header__date">台北時間<br /><strong>24 小時制</strong></span>
-      </header>
-
-      <nav className="section-rail create-section-rail" aria-label="建立活動步驟">
-        <a href="#create-basics">相聚內容</a>
-        <a href="#create-time">見面時間</a>
-        <a href="#create-access">誰可以來</a>
-        <a href="#create-fee">到場方式</a>
-      </nav>
+      <h1>發起一場聚會</h1>
 
       {error && (
         <div className="banner banner--error" role="alert" tabIndex={-1} ref={errorRef}>
@@ -271,7 +257,7 @@ export default function EventCreatePage() {
         <div className="create-form__main stack">
         {organizers.length > 1 && (
           <div className="field">
-            <label htmlFor="organizer">這場聚會的名字</label>
+            <label htmlFor="organizer">主辦身分</label>
             <select id="organizer" value={organizerId} onChange={(event) => setOrganizerId(event.target.value)}>
               {organizers.map((o) => (
                 <option key={o.organizer_id} value={o.organizer_id}>
@@ -283,7 +269,7 @@ export default function EventCreatePage() {
         )}
 
         <section id="create-basics" className="card stack form-section">
-          <h2>聚會主題與場景</h2>
+          <h2>聚會</h2>
           <div className="field">
             <label htmlFor="title">活動名稱</label>
             <input id="title" type="text" value={title} onChange={(event) => setTitle(event.target.value)} required />
@@ -306,7 +292,6 @@ export default function EventCreatePage() {
               id="description"
               value={description}
               onChange={(event) => setDescription(event.target.value)}
-              placeholder="活動內容、注意事項…"
             />
           </div>
           <LocationSearchField
@@ -318,8 +303,7 @@ export default function EventCreatePage() {
         </section>
 
         <section id="create-time" className="card stack form-section">
-          <h2>什麼時候見面</h2>
-          <p className="hint">台北時間，使用 24 小時制。預設為今天或明天 18:30–21:30；新聚會不能排在過去。</p>
+          <h2>時間</h2>
           <DateTimeField id="startsAt" label="開始時間" value={startsAt} onChange={handleStartsAtChange} minDate={getTaipeiDateTimeParts().date} />
           <DateTimeField id="endsAt" label="結束時間" value={endsAt} onChange={setEndsAt} minDate={getTaipeiDateTimeParts().date} />
         </section>
@@ -404,7 +388,7 @@ export default function EventCreatePage() {
         </section>
 
         <section id="create-fee" className="card stack form-section">
-          <h2>到場方式與費用</h2>
+          <h2>費用</h2>
           <div className="field">
             <label htmlFor="feeMode">費用方式</label>
             <select
@@ -435,49 +419,21 @@ export default function EventCreatePage() {
           </div>
           )}
           <div className="field">
-            <label htmlFor="paymentInstructions">收款說明</label>
+            <label htmlFor="paymentInstructions">收款說明（平台不代收）</label>
             <textarea
               id="paymentInstructions"
               value={paymentInstructions}
               onChange={(event) => setPaymentInstructions(event.target.value)}
-              placeholder="例如：現場收費 / 匯款帳號…（平台不代收，僅顯示你填寫的說明）"
             />
           </div>
         </section>
 
         <div className="actions create-submit">
-          <span>建立後可在「我發起的聚會」找到這一場</span>
           <button type="submit" className="btn-primary" disabled={busy}>
-            {busy ? "準備中…" : "把這場聚會建立起來"}
+            {busy ? "建立中" : "建立聚會"}
           </button>
         </div>
         </div>
-        <aside className="create-form__aside" aria-label="聚會預覽">
-          <div className="create-preview">
-            <p className="section-kicker">桌邊先放一張椅子</p>
-            <img
-              className="create-preview__cover"
-              src={coverFilePreviewUrl ?? resolveCoverImage({ cover_image_url: coverImageUrl, gathering_type: gatheringType })}
-              alt=""
-              loading="lazy"
-            />
-            <h2>{title.trim() || "新的聚會"}</h2>
-            <p>{summary.trim() || "寫下一句，讓大家知道這次為什麼想見面。"}</p>
-            <dl>
-              {/* 跨日時必須把結束日期寫出來，否則預覽會掩蓋「結束早於開始」這類錯誤。 */}
-              <div>
-                <dt>時間</dt>
-                <dd>
-                  {formatTaipeiDateTimeRange(dateTimePartsToTaipeiIso(startsAt), dateTimePartsToTaipeiIso(endsAt))}
-                </dd>
-              </div>
-              <div><dt>地點</dt><dd>{locationName.trim() || "還在等一個地方"}</dd></div>
-              <div><dt>席次</dt><dd>{hasCapacity ? `${capacity} 人` : "不限人數"}</dd></div>
-              <div><dt>到場</dt><dd>{feeMode === "on_site_split" ? "現場結算後分攤" : feeMode === "fixed" ? `NT$ ${feeAmountInput || "0"}` : "免費"}</dd></div>
-            </dl>
-            <p className="create-preview__note">建立後，這段相聚會有自己的連結，可以送進 LINE 群組。</p>
-          </div>
-        </aside>
       </form>
     </div>
   );

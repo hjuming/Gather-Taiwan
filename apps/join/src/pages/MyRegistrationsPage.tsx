@@ -61,14 +61,7 @@ export default function MyRegistrationsPage() {
 
   return (
     <div className="page page--wide registrations-page">
-      <header className="page-heading">
-        <div>
-          <p className="eyebrow">我參加的聚會</p>
-          <h1>那些準備見面的日子</h1>
-          <p>你已答應赴約、正在等候，或曾經坐過的那幾張桌子，都在這裡。</p>
-        </div>
-        <Link to="/events/new" className="btn-secondary">發起一場聚會</Link>
-      </header>
+      <h1>我的報名</h1>
 
       {error && <div className="banner banner--error" role="alert">{error}</div>}
 
@@ -76,34 +69,25 @@ export default function MyRegistrationsPage() {
         <p className="empty-state">還沒有任何報名紀錄。</p>
       ) : (
         <>
-          <div className="registration-overview" aria-label="報名總覽">
-            <span><strong>{active.length}</strong> 接下來要見面</span>
-            <span><strong>{past.length}</strong> 走過的聚會</span>
-          </div>
           <div className="scroll-tabs" role="tablist" aria-label="報名紀錄篩選">
-            <button type="button" role="tab" aria-selected={view === "active"} className={view === "active" ? "is-active" : ""} onClick={() => setView("active")}>接下來要見面<span>{active.length}</span></button>
-            <button type="button" role="tab" aria-selected={view === "past"} className={view === "past" ? "is-active" : ""} onClick={() => setView("past")}>走過的聚會<span>{past.length}</span></button>
+            <button type="button" role="tab" aria-selected={view === "active"} className={view === "active" ? "is-active" : ""} onClick={() => setView("active")}>即將到來<span>{active.length}</span></button>
+            <button type="button" role="tab" aria-selected={view === "past"} className={view === "past" ? "is-active" : ""} onClick={() => setView("past")}>已結束<span>{past.length}</span></button>
           </div>
           <div className="registration-list">
             {visibleRows.length === 0 && <p className="empty-state">這個分類目前沒有紀錄。</p>}
             {visibleRows.map((r) => (
               <article key={r.id} className="card registration-card">
                 <div className="registration-card__head">
-                  <div>
-                    <span className={`status-pill ${r.status === "confirmed" ? "status-pill--confirmed" : "status-pill--muted"}`}>
-                      {REGISTRATION_STATUS_LABEL[r.status]}
-                    </span>
-                    <Link to={`/e/${r.events.slug}`}><h2>{r.events.title}</h2></Link>
-                  </div>
-                  <span className="registration-card__date">{formatRegistrationDate(r.events)}</span>
+                  <h2><Link to={`/e/${r.events.slug}`}>{r.events.title}</Link></h2>
+                  <span className={`status-pill ${r.status === "confirmed" ? "status-pill--confirmed" : "status-pill--muted"}`}>
+                    {REGISTRATION_STATUS_LABEL[r.status]}
+                  </span>
                 </div>
-                <div className="registration-card__meta">
-                  <span>{r.events.location_name || "地點待公布"}</span>
-                  <span>{r.events.capacity ? `${r.events.capacity} 人上限` : "不限人數"}</span>
-                </div>
+                <p className="registration-card__meta">
+                  {[formatRegistrationDate(r.events), r.events.location_name].filter(Boolean).join("・")}
+                </p>
                 {view === "active" && (
                   <div className="actions registration-card__actions">
-                    <Link to={`/e/${r.events.slug}`} className="btn-secondary">查看活動</Link>
                     <button type="button" className="btn-text" onClick={() => handleCancel(r.id)} disabled={busyId === r.id}>
                       {busyId === r.id ? "取消中…" : "取消報名"}
                     </button>

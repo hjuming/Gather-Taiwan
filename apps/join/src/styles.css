@@ -651,3 +651,42 @@ summary {
   right: var(--s3);
   color: var(--paper);
 }
+
+/* Filters read as a row of links; the chosen one is plain ink. */
+
+.scroll-tabs button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.scroll-tabs button[aria-selected="true"] {
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.scroll-tabs button span {
+  margin-left: var(--s1);
+}
+
+/* The label next to it is the button; the input stays focusable. */
+
+.cover-upload__input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.cover-upload__actions:focus-within label {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.roster-entry select {
+  width: auto;
+}

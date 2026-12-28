@@ -4,7 +4,6 @@ export default function SiteFooter() {
       <div className="site-footer__inner">
         <div>
           <strong>聚場台灣 Gather Taiwan</strong>
-          <span>相招，聚一場。</span>
           <span>
             © 2026 Gather Taiwan.{" "}
             <a href="https://www.wedopr.com/">WEDO International Marketing Group.</a>
