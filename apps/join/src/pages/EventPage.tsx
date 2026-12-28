@@ -42,6 +42,8 @@ async function loadAttendance(event: EventRow) {
   return { registrations, isHost, headcount: counts.get(event.id) ?? null, fields };
 }
 
+export type ActionOutcome = "done" | "refused" | "unknown";
+
 /** Why the database turned a sign-up down; null when there is nothing to say. */
 function registerRefusal(error: unknown): string | null {
   const message = String((error as { message?: unknown } | null)?.message ?? "");
@@ -51,6 +53,7 @@ function registerRefusal(error: unknown): string | null {
   if (message.includes("minimum age")) return "未達這場聚會的年齡限制。";
   if (message.includes("not open")) return "報名已截止。";
   if (message.includes("required field")) return "請填寫必填欄位。";
+  if (message.includes("does not fit")) return "有欄位的答案格式不對。";
   if (message.includes("not available")) return "無法報名這場聚會。";
   return "報名失敗，請再試一次。";
 }
@@ -124,8 +127,9 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
   }, [event.title]);
 
   // One sign-up attempt keeps one idempotency key, so sending it again after
-  // a lost response cannot create a second registration.
-  const attempt = useRef<{ answers: string; key: string } | null>(null);
+  // a lost response cannot create a second registration. `before` is which
+  // registrations the visitor had when it started: a new one means it landed.
+  const attempt = useRef<{ answers: string; key: string; before: string[] } | null>(null);
 
   const { registrations, isHost, headcount, fields } =
     attendance.status === "ready" ? attendance.data : { registrations: [], isHost: false, headcount: null, fields: [] };
@@ -137,42 +141,51 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
   const going = isHost ? countSeats(roster, "confirmed") : (headcount?.going ?? null);
   const waitlisted = isHost ? countSeats(roster, "waitlisted") : (headcount?.waitlisted ?? 0);
   const awaitingHost = countSeats(roster, "pending_organizer_confirmation");
-  const held = isHost ? countHeld(roster) : (headcount?.held ?? null);
-  const seat = seatState(cancelled ? { ...event, status: "cancelled" } : event, mine, held, new Date());
+  const now = new Date();
+  const held = isHost ? countHeld(roster, now) : (headcount?.held ?? null);
+  const seat = seatState(cancelled ? { ...event, status: "cancelled" } : event, mine, held, now);
 
   useEffect(() => {
-    // Once registered, a later sign-up is a new attempt.
-    if (mine) attempt.current = null;
-  }, [mine]);
+    // An attempt is over once a current roster shows a registration it
+    // made, whatever became of that registration since (it may already be
+    // cancelled elsewhere). Signing up after that is a new attempt with a
+    // new key; until then the same key is sent again.
+    const started = attempt.current;
+    if (started && current && registrations.some((row) => row.user_id === userId && !started.before.includes(row.id))) {
+      attempt.current = null;
+    }
+  }, [registrations, current, userId]);
 
   /**
    * Runs an action, then reads the roster back whatever happened, because a
    * request that failed on the way back may still have gone through.
-   * Resolves to whether the action is known to have worked.
+   * Resolves to "done" or "refused" when the server answered, "unknown"
+   * when it did not. `settles`: the caller works out an unknown outcome
+   * from the roster itself, so no message is shown for it here.
    */
   async function act(
     failureMessage: string,
     action: () => Promise<unknown>,
-    refusal: (error: unknown) => string | null = () => failureMessage,
-  ): Promise<boolean> {
-    let worked = false;
+    { refusal = () => failureMessage, settles = false }: { refusal?: (error: unknown) => string | null; settles?: boolean } = {},
+  ): Promise<ActionOutcome> {
+    let outcome: ActionOutcome = "done";
     await run(failureMessage, async () => {
       let failure: unknown = null;
       try {
         await action();
-        worked = true;
       } catch (error) {
         console.error(error);
         failure = error ?? new Error("failed");
+        outcome = wasRefused(failure) ? "refused" : "unknown";
       }
       const fresh = await reload();
       if (!failure) return;
       // Refused: say why. Outcome unknown but roster fresh: the screen now
       // shows what happened. Roster not fresh: the stale notice takes over.
-      const message = wasRefused(failure) ? refusal(failure) : fresh ? "連線中斷，以上是目前的狀態。" : null;
+      const message = wasRefused(failure) ? refusal(failure) : fresh && !settles ? "連線中斷，以上是目前的狀態。" : null;
       if (message) throw new Notice(message);
     });
-    return worked;
+    return outcome;
   }
 
   function handleRegister(formEvent: FormEvent) {
@@ -185,9 +198,15 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
     setAnswerError(invalid);
     if (invalid) return;
     const sent = JSON.stringify(answers);
-    if (attempt.current?.answers !== sent) attempt.current = { answers: sent, key: crypto.randomUUID() };
-    const { key } = attempt.current;
-    void act("報名失敗，請再試一次。", () => registerForEvent(event.id, answers, key), registerRefusal);
+    if (attempt.current?.answers !== sent) {
+      const before = registrations.filter((row) => row.user_id === userId).map((row) => row.id);
+      attempt.current = { answers: sent, key: crypto.randomUUID(), before };
+    }
+    const started = attempt.current;
+    void act("報名失敗，請再試一次。", () => registerForEvent(event.id, answers, started.key), { refusal: registerRefusal }).then((outcome) => {
+      // Answered either way: this attempt is over.
+      if (outcome !== "unknown" && attempt.current === started) attempt.current = null;
+    });
   }
 
   async function handleShare() {
@@ -306,7 +325,7 @@ function Gathering({ event, userId }: { event: EventRow; userId: string | null }
 
       {isHost && seat.kind !== "cancelled" && (
         <>
-          <Roster eventId={event.id} rows={roster} pending={pending || !current} act={act} />
+          <Roster eventId={event.id} rows={roster} current={current} pending={pending} act={act} />
           <button
             type="button"
             className="link"

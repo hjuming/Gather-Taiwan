@@ -162,6 +162,7 @@ async function getMyOrganizerIds(userId: string): Promise<string[]> {
 
 export interface HostIdentity {
   id: string;
+  /** Unique among the caller's identities: same-named ones carry their slug. */
   name: string;
 }
 
@@ -175,17 +176,20 @@ export async function getHostIdentities(): Promise<HostIdentity[]> {
   if (!user) return [];
   const { data, error } = await supabase
     .from("organizer_members")
-    .select("organizer_id, organizers(display_name)")
+    .select("organizer_id, organizers(display_name, slug)")
     .eq("user_id", user.id)
     .in("role", ["owner", "admin"])
     .is("revoked_at", null)
     .order("created_at", { ascending: true })
     .order("organizer_id", { ascending: true });
   if (error) throw error;
-  return (data as unknown as { organizer_id: string; organizers: { display_name: string } | null }[]).map((row) => ({
+  const rows = (data as unknown as { organizer_id: string; organizers: { display_name: string; slug: string } | null }[]).map((row) => ({
     id: row.organizer_id,
     name: row.organizers?.display_name ?? "主辦人",
+    slug: row.organizers?.slug ?? row.organizer_id,
   }));
+  const shared = (name: string) => rows.filter((row) => row.name === name).length > 1;
+  return rows.map((row) => ({ id: row.id, name: shared(row.name) ? `${row.name}（${row.slug}）` : row.name }));
 }
 
 /** A first-time host gets an organizer named after their profile. */
@@ -208,11 +212,35 @@ export interface NewEvent {
   listed: boolean;
 }
 
-/** `hostId` is one of getHostIdentities(); null means the caller has none yet. */
+/** The caller has several identities and has not said which one hosts. */
+export class HostChoiceNeeded extends Error {}
+
+/** Whether the caller already created a gathering with this slug. */
+export async function ownEventExists(slug: string): Promise<boolean> {
+  const user = await currentUser();
+  if (!user) return false;
+  const { data, error } = await supabase.from("events").select("id").eq("slug", slug).eq("created_by_user_id", user.id).maybeSingle();
+  if (error) throw error;
+  return data !== null;
+}
+
+/**
+ * `hostId` is one of getHostIdentities(); null means the page knew of none.
+ * Safe to call again with the same slug after a failure: an identity made
+ * by an earlier try is reused, and a gathering that was in fact created
+ * counts as success.
+ */
 export async function createEvent(input: NewEvent, slug: string, hostId: string | null): Promise<string> {
   const user = await currentUser();
   if (!user) throw new Error("not signed in");
-  const organizerId = hostId ?? (await createOwnOrganizer(user.id));
+  let organizerId = hostId;
+  if (!organizerId) {
+    // What the page loaded may be out of date: an earlier try may have
+    // made the identity and then failed, or lost the reply.
+    const identities = await getHostIdentities();
+    if (identities.length > 1) throw new HostChoiceNeeded();
+    organizerId = identities[0]?.id ?? (await createOwnOrganizer(user.id));
+  }
 
   const { error } = await supabase.from("events").insert({
     organizer_id: organizerId,
@@ -232,7 +260,11 @@ export async function createEvent(input: NewEvent, slug: string, hostId: string 
     payment_instructions: input.paymentInstructions || null,
     roster_show_capacity: true,
   });
-  if (error) throw error;
+  if (error) {
+    // No answer, or "that slug is taken": our own earlier try may have landed.
+    const settled = wasRefused(error) && (error as { code?: string }).code !== "23505";
+    if (settled || !(await ownEventExists(slug))) throw error;
+  }
   return slug;
 }
 

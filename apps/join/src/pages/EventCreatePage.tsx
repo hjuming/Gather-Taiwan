@@ -1,8 +1,8 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import LoadError from "../components/LoadError";
-import { createEvent, getHostIdentities } from "../lib/api";
-import { useAction, useLoad } from "../lib/async";
+import { createEvent, getHostIdentities, HostChoiceNeeded, ownEventExists } from "../lib/api";
+import { Notice, useAction, useLoad } from "../lib/async";
 import { addDays, defaultEventDate, taipeiToIso } from "../lib/format";
 import { createEventSlug } from "../lib/slug";
 import { useRequireSession } from "../lib/useRequireSession";
@@ -40,6 +40,10 @@ export default function EventCreatePage() {
   const identities = hosts.status === "ready" ? hosts.data : [];
   const hostId = identities.length === 1 ? identities[0].id : chosenHost || null;
 
+  // The last try that did not end in a gathering. Its slug is kept so the
+  // same form sent again cannot create a second gathering.
+  const attempt = useRef<{ sent: string; slug: string } | null>(null);
+
   if (!session) return null;
 
   function handleSubmit(event: FormEvent) {
@@ -47,25 +51,37 @@ export default function EventCreatePage() {
     const feeAmount = wholeNumber(fee) ?? 0;
     // An end time at or before the start means the gathering runs past midnight.
     const endDate = end > start ? date : addDays(date, 1);
-    const slug = createEventSlug(title, date, 95);
+    const input = {
+      title: title.trim(),
+      description: description.trim(),
+      startsAt: taipeiToIso(date, start),
+      endsAt: taipeiToIso(endDate, end),
+      locationName: locationName.trim(),
+      locationAddress: locationAddress.trim(),
+      capacity: wholeNumber(capacity),
+      feeAmount,
+      paymentInstructions: feeAmount > 0 ? paymentInstructions.trim() : "",
+      listed,
+    };
+    const sent = JSON.stringify([input, hostId]);
 
     void run("建立失敗，請再試一次。", async () => {
-      await createEvent(
-        {
-          title: title.trim(),
-          description: description.trim(),
-          startsAt: taipeiToIso(date, start),
-          endsAt: taipeiToIso(endDate, end),
-          locationName: locationName.trim(),
-          locationAddress: locationAddress.trim(),
-          capacity: wholeNumber(capacity),
-          feeAmount,
-          paymentInstructions: feeAmount > 0 ? paymentInstructions.trim() : "",
-          listed,
-        },
-        slug,
-        hostId,
-      );
+      const earlier = attempt.current;
+      // An earlier try may have gone through without us hearing back.
+      if (earlier && (await ownEventExists(earlier.slug))) {
+        navigate(`/e/${earlier.slug}`);
+        return;
+      }
+      const slug = earlier?.sent === sent ? earlier.slug : createEventSlug(title, date, 95);
+      attempt.current = { sent, slug };
+      try {
+        await createEvent(input, slug, hostId);
+      } catch (error) {
+        // An identity may exist now that did not when the page loaded.
+        void reloadHosts();
+        if (error instanceof HostChoiceNeeded) throw new Notice("請選擇主辦身分。");
+        throw error;
+      }
       navigate(`/e/${slug}`);
     });
   }

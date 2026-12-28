@@ -1,7 +1,17 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "./index";
 
+// The public list depends on the clock (only gatherings still open for
+// sign-up are listed), so every test runs at a fixed time: before the
+// fixture gathering below starts.
+const NOW = "2026-08-01T00:00:00.000Z";
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(NOW) });
+});
+
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -49,6 +59,7 @@ describe("Worker asset response security headers", () => {
       title: "泰山高中同學會",
       starts_at: "2026-08-17T10:30:00.000Z",
       ends_at: "2026-08-17T13:30:00.000Z",
+      closes_at: "2026-08-17T10:30:00.000Z",
       location_name: "神牛燒肉建國店",
       location_address: "台北市中山區建國北路二段88號",
       capacity: 30,
@@ -122,6 +133,75 @@ describe("Worker asset response security headers", () => {
     expect(query.get("and")).toMatch(
       /^\(or\(registration_opens_at\.is\.null,registration_opens_at\.lte\.[^,)"]+\),or\(registration_closes_at\.is\.null,registration_closes_at\.gt\.[^,)"]+\)\)$/,
     );
+  });
+
+  describe("sign-up closing around the request (review round 2, F)", () => {
+    const at = (seconds: number) => new Date(Date.parse(NOW) + seconds * 1000).toISOString();
+    const listed = (overrides: Record<string, unknown>) => ({ ...publicEvent, ...overrides });
+    const ask = () => worker.fetch(new Request("https://gather.wedopr.com/app/api/public-events"), publicEventsEnv);
+
+    it("drops a gathering that started while the counts were being fetched", async () => {
+      const startsSoon = listed({ id: "a", slug: "starts-soon", starts_at: at(1), ends_at: at(7200) });
+      const open = listed({ id: "b", slug: "still-open", starts_at: at(86400), ends_at: at(90000) });
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+        if (!url.includes("/rpc/")) return json([startsSoon, open]);
+        vi.setSystemTime(new Date(at(1.3))); // the count lookup took 1.3 s
+        return json([]);
+      }));
+
+      const events = (await (await ask()).json()) as { slug: string }[];
+
+      expect(events.map((event) => event.slug)).toEqual(["still-open"]);
+    });
+
+    it("drops a gathering whose sign-up deadline, earlier than its start, passed meanwhile", async () => {
+      const closesSoon = listed({ id: "a", slug: "closes-soon", starts_at: at(86400), ends_at: at(90000), registration_closes_at: at(1) });
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+        if (!url.includes("/rpc/")) return json([closesSoon]);
+        vi.setSystemTime(new Date(at(1.3)));
+        return json([]);
+      }));
+
+      expect(await (await ask()).json()).toEqual([]);
+    });
+
+    it("tells the page when each sign-up closes: the deadline, or the start when there is none or it is later", async () => {
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.includes("/rpc/") ? json([]) : json([
+        listed({ id: "a", slug: "no-deadline", starts_at: at(3600), registration_closes_at: null }),
+        listed({ id: "b", slug: "early-deadline", starts_at: at(3600), registration_closes_at: at(600) }),
+        listed({ id: "c", slug: "late-deadline", starts_at: at(3600), registration_closes_at: at(7200) }),
+      ]))));
+
+      const events = (await (await ask()).json()) as { slug: string; closes_at: string }[];
+
+      expect(Object.fromEntries(events.map((event) => [event.slug, event.closes_at]))).toEqual({
+        "no-deadline": at(3600),
+        "early-deadline": at(600),
+        "late-deadline": at(3600),
+      });
+      const [eventsUrl] = (fetch as unknown as { mock: { calls: [string][] } }).mock.calls[0];
+      expect(new URL(eventsUrl).searchParams.get("select")).toContain("registration_closes_at");
+    });
+
+    it.each([
+      [20, "public, max-age=20, s-maxage=20"],
+      [59.9, "public, max-age=59, s-maxage=59"],
+      [600, "public, max-age=60, s-maxage=60"],
+      [0.4, "no-store"],
+    ])("never lets a cache keep the list past the next closing (%s s away)", async (seconds, cacheControl) => {
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.includes("/rpc/") ? json([]) : json([
+        listed({ id: "a", slug: "next", starts_at: at(seconds) }),
+        listed({ id: "b", slug: "later", starts_at: at(86400) }),
+      ]))));
+
+      expect((await ask()).headers.get("cache-control")).toBe(cacheControl);
+    });
+
+    it("caches an empty list for the usual minute", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => json([])));
+
+      expect((await ask()).headers.get("cache-control")).toBe("public, max-age=60, s-maxage=60");
+    });
   });
 
   it("does not accept writes on the public map endpoint", async () => {

@@ -176,14 +176,28 @@ class Refusal extends Error {
   }
 }
 
+const lapsed = (row) => row.status === "offered" && row.offer_expires_at && new Date(row.offer_expires_at) < new Date();
+
 function headcount(state, eventId) {
   const rows = state.registrations.filter((row) => row.event_id === eventId);
   const seats = (status) => rows.filter((row) => row.status === status).reduce((sum, row) => sum + row.seats, 0);
+  // Like the SQL: an offer that has run out frees its seat at the next
+  // sweep, unless someone on the waitlist is there to take it.
+  const freed = Math.max(0, rows.filter(lapsed).length - seats("waitlisted"));
   return {
     going: seats("confirmed"),
     waitlisted: seats("waitlisted"),
-    held: seats("confirmed") + seats("offered") + seats("pending_organizer_confirmation"),
+    held: seats("confirmed") + seats("offered") + seats("pending_organizer_confirmation") - freed,
   };
+}
+
+/** sweep_event_locked: expire run-out offers, each seat going to the next in line. */
+function sweep(state, eventId) {
+  for (const row of state.registrations.filter((candidate) => candidate.event_id === eventId && lapsed(candidate))) {
+    row.status = "offer_expired";
+    const next = state.registrations.find((candidate) => candidate.event_id === eventId && candidate.status === "waitlisted");
+    if (next) Object.assign(next, { status: "offered", offer_expires_at: new Date(Date.now() + 86400000).toISOString() });
+  }
 }
 
 function parseFilters(url) {
@@ -289,9 +303,11 @@ function rpc(state, name, args, userId) {
       }
       const answers = args.p_answers ?? {};
       const fields = state.fields.filter((field) => field.event_id === event.id);
-      if (fields.some((field) => field.is_required && !(field.field_key in answers))) {
+      const blank = (value) => value == null || (typeof value === "string" && value.trim() === "") || (Array.isArray(value) && value.length === 0);
+      if (fields.some((field) => field.is_required && blank(answers[field.field_key]))) {
         throw new Refusal("22023", "a required field is missing an answer");
       }
+      sweep(state, event.id);
       const full = event.capacity != null && headcount(state, event.id).held >= event.capacity;
       const seated = event.confirmation_mode === "instant" ? "confirmed" : "pending_organizer_confirmation";
       const row = makeRegistration(event, {
@@ -302,7 +318,7 @@ function rpc(state, name, args, userId) {
       });
       state.registrations.push(row);
       for (const field of fields) {
-        if (field.field_key in answers) state.answers.push({ registration_id: row.id, field_key: field.field_key, value: answers[field.field_key] });
+        if (!blank(answers[field.field_key])) state.answers.push({ registration_id: row.id, field_key: field.field_key, value: answers[field.field_key] });
       }
       state.idempotency.set(`${userId}:${args.p_idempotency_key}`, row.id);
       return row.id;
@@ -400,6 +416,11 @@ export async function installBackend(page, state, { user = HOST, latency = 0 } =
     const fault = state.faults.find((candidate) => candidate.times > 0 && `${method} ${url.pathname}`.includes(candidate.on));
     if (fault) fault.times -= 1;
     if (fault?.kind === "status") return json({ message: "upstream unavailable" }, 503);
+    if (fault?.kind === "status-backoff") {
+      // No Retry-After: the client falls back to its own back-off.
+      return route.fulfill({ status: 503, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: '{"message":"upstream unavailable"}' });
+    }
+    if (fault?.kind === "slow") await new Promise((resolve) => setTimeout(resolve, fault.ms));
     if (fault?.kind === "abort") return route.abort("connectionreset");
 
     if (url.pathname === "/auth/v1/user") {
@@ -432,8 +453,12 @@ export async function installBackend(page, state, { user = HOST, latency = 0 } =
       if (!isAdmin(state, request.postDataJSON().organizer_id, userId)) {
         return json({ code: "42501", message: 'new row violates row-level security policy for table "events"' }, 403);
       }
+      if (state.events.some((existing) => existing.slug === request.postDataJSON().slug)) {
+        return json({ code: "23505", message: 'duplicate key value violates unique constraint "events_slug_key"' }, 409);
+      }
       const event = makeEvent({ ...request.postDataJSON(), fee_amount: String(request.postDataJSON().fee_amount ?? 0) });
       state.events.push(event);
+      if (fault?.kind === "lost") return route.abort("connectionreset");
       return json(wantsObject ? event : [event], 201);
     }
     if (method === "POST" && table === "users") {

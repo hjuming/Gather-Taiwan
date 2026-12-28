@@ -14,7 +14,7 @@ const event = {
 };
 const before = new Date("2026-08-01T00:00:00.000Z");
 
-function registration(status: RegistrationStatus, seats = 1): RegistrationRow {
+function registration(status: RegistrationStatus, seats = 1, offerExpiresAt: string | null = null): RegistrationRow {
   return {
     id: "r1",
     event_id: "e1",
@@ -22,6 +22,7 @@ function registration(status: RegistrationStatus, seats = 1): RegistrationRow {
     status,
     seats,
     payment_declared_at: null,
+    offer_expires_at: offerExpiresAt,
     display_name_snapshot: null,
     manual_display_name: null,
     manual_contact: null,
@@ -51,8 +52,30 @@ describe("seatState", () => {
 
   it("counts offered and host-pending seats against capacity, as the database does", () => {
     const rows = [registration("confirmed"), registration("offered"), registration("pending_organizer_confirmation"), registration("waitlisted"), registration("cancelled")];
-    expect(countHeld(rows)).toBe(3);
-    expect(seatState({ ...event, capacity: 3 }, null, countHeld(rows), before)).toEqual({ kind: "open", full: true });
+    expect(countHeld(rows, before)).toBe(3);
+    expect(seatState({ ...event, capacity: 3 }, null, countHeld(rows, before), before)).toEqual({ kind: "open", full: true });
+  });
+
+  it("does not count an offer that has run out, unless someone is waiting for its seat", () => {
+    const lapsed = registration("offered", 1, "2026-07-31T23:00:00.000Z");
+    const live = registration("offered", 1, "2026-08-01T01:00:00.000Z");
+    const three = { ...event, capacity: 3 };
+
+    // 2 confirmed + 1 run-out offer, nobody waiting: the next sign-up gets the seat.
+    const free = [registration("confirmed"), registration("confirmed"), lapsed];
+    expect(countHeld(free, before)).toBe(2);
+    expect(seatState(three, null, countHeld(free, before), before)).toEqual({ kind: "open", full: false });
+
+    // Someone is waiting: the sweep hands them the seat, so it is still full.
+    const queued = [...free, registration("waitlisted")];
+    expect(countHeld(queued, before)).toBe(3);
+    expect(seatState(three, null, countHeld(queued, before), before)).toEqual({ kind: "open", full: true });
+
+    // Two run out, one waiting: one seat comes free.
+    expect(countHeld([registration("confirmed"), lapsed, lapsed, registration("waitlisted")], before)).toBe(2);
+    // An offer still running holds its seat; so does one expiring exactly now.
+    expect(countHeld([registration("confirmed"), registration("confirmed"), live], before)).toBe(3);
+    expect(countHeld([registration("offered", 1, before.toISOString())], before)).toBe(1);
   });
 
   it("closes at the start time and ends at the end time", () => {

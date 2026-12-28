@@ -68,6 +68,7 @@ export interface RegistrationRow {
   status: RegistrationStatus;
   seats: number;
   payment_declared_at: string | null;
+  offer_expires_at: string | null;
   display_name_snapshot: string | null;
   manual_display_name: string | null;
   manual_contact: string | null;

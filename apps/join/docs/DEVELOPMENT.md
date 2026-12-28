@@ -32,8 +32,8 @@ feed，兩者都需要正式環境的 secrets）。開 `http://localhost:5173/ap
 
 不需要 Supabase 也能驗證 migration：在任一 PostgreSQL 16 上依序套用
 `scripts/local-postgres-shim.sql`、`supabase/migrations/*.sql`，再跑
-`psql -f scripts/verify-event-headcounts.sql`、`psql -f scripts/verify-review-fixes.sql`
-與 `bash scripts/verify-seat-race.sh`（皆自我斷言，失敗即非零結束）。CI 的
+`psql -f scripts/verify-event-headcounts.sql`、`psql -f scripts/verify-review-fixes.sql`、
+`psql -f scripts/verify-answers-and-offers.sql` 與 `bash scripts/verify-seat-race.sh`（皆自我斷言，失敗即非零結束）。CI 的
 `database` job 就是這樣跑。
 
 ## 2026-12-28 新版介面與出席人數
@@ -66,19 +66,54 @@ feed，兩者都需要正式環境的 secrets）。開 `http://localhost:5173/ap
 - 已知限制：資料庫沒有讓使用者填生日的入口（`users.birth_date` 不開放更新），
   有年齡限制的聚會目前只能看到「N 歲以上」與被拒原因，無法線上補資料。
 
-有真 PostgreSQL URL 時執行 P1-02 schema 行為 gate：
+### `pnpm verify:p1-02` 目前在任何 migration 狀態都無法通過
 
-```sh
-GATHER_JOIN_TEST_DATABASE_URL='postgresql://…' pnpm verify:p1-02
-```
+`scripts/verify-domain-schema.mjs` 是 P1-02 當時的時點檢查，未接進 CI。2026-12-28 在
+PostgreSQL 16 加上只含三筆 P1-02 版本的暫時 ledger 實測：
 
-此 gate 讀回 migration ledger、enum、RLS／ACL／policy、payment boundary 與 indexes，
-再於 rollback transaction 內驗證 owner transfer、membership identity、active unique、
-合法／非法狀態轉移、開始後 INSERT 拒絕、跨活動 FK、2/29、DST、時區拒絕及付款
-證明型欄位拒絕。
+| 已套用 migration | 結果 |
+| --- | --- |
+| 前 4 支（到 P1-02 為止） | 失敗：`anon/authenticated unexpectedly hold a whole-table canonical-table privilege.` 腳本預期 `event_fields` 已有 `authenticated` 的 DELETE，但那是第 5 支 `20260805190000_p1_04_default_deny_rls.sql` 才授與的 |
+| 前 5 支以上（含全部 22 支） | 失敗：`P1-02 must not introduce P1-04 RLS policies.` 腳本要求沒有任何 RLS policy，而第 5 支起就有 |
+
+兩個斷言指向不同時點，所以沒有任何狀態能同時滿足。這不是本次改版造成的，腳本也
+沒有修改（改哪一個斷言是審查決定，不是實作決定）。在它修好之前，**不要把
+`verify:p1-02` 列為 gate，也不要把它的失敗或略過寫成通過**。P1-02 內容的持續檢查是
+`scripts/domain-schema-contract.test.ts`（含在 `pnpm test`），RLS 是
+`pnpm verify:p1-04`。
 
 `pnpm test` 沒有 `GATHER_JOIN_TEST_DATABASE_URL` 時會 skip 真 DB suite。不可將 skip 宣稱為
 migration 或 concurrency PASS。
+
+## 2026-12-28 PR #5 第二輪審查退修
+
+再新增兩份 migration，**皆未套用到雲端**，須依序接在 `20261228040000` 之後：
+
+1. `20261228050000_register_for_event_answer_rules.sql`：`register_for_event()` 判定答案的
+   方式與報名表單（`src/lib/event-fields.ts`）一致。沒送、JSON null、只有空白的文字、
+   空的多選都算沒有回答：必填就拒絕（22023），選填就不儲存；`false` 是是非題的回答；
+   型別或選項不符一律拒絕。拒絕時整筆交易回復，不留報名、idempotency 或 outbox。
+2. `20261228060000_event_headcounts_lapsed_offers.sql`：`held` 不再計入已過 24 小時、
+   且沒有候補可以接手的 offered 席次（下一次報名的 sweep 會釋出它）。函式仍只讀取。
+
+前端對應行為：
+
+- 建立聚會：重試會先查是否已有主辦身分與同一個網址代碼的聚會，不會重建身分或聚會；
+  同名身分以「名稱（代碼）」區分。
+- 主辦加人：伺服器沒有回覆時，以回讀名單中「送出前不存在、內容相同的新列」判定是否
+  已加入；名單讀不到時不能再送。資料庫的 `organizer_add_manual_participant()` 本身
+  沒有 idempotency key，所以這是頁面層的保護。
+- 報名：一次嘗試只在「還沒看到它產生的報名」期間沿用同一個 key；一旦回讀看到（即使
+  已在別處取消），下一次就是新的嘗試。
+- 公開清單：`/app/api/public-events` 回覆前以當下時間重核、附上 `closes_at`，快取時間
+  不超過最近一場的截止時間；頁面依 `closes_at` 自行移除已截止的聚會。判斷用的是
+  瀏覽者裝置的時鐘。
+- 聯絡表單：送出中鎖定所有欄位；任何欄位超過 1800 字時，前端與後端都拒絕並說明，
+  不再靜默截斷。
+
+實測（模擬後端，390 寬）：聚會頁在讀取期間主要區塊是空的。讀取延遲 5 秒時空白約
+5.1 秒；持續 503 且沒有 `Retry-After` 時，supabase-js 重試 3 次（共 4 個請求），約
+7.1 秒後才出現「讀取失敗。重試」。是否加載入中畫面尚未決定。
 
 ## 2026-08-05 已更新項目
 

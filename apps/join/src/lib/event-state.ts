@@ -64,9 +64,18 @@ function isFull(event: EventTiming, held: number | null): boolean | null {
   return held >= event.capacity;
 }
 
-/** Seats counted against capacity, from a full roster. */
-export function countHeld(rows: RegistrationRow[]): number {
-  return countSeats(rows, "offered") + countSeats(rows, "pending_organizer_confirmation") + countSeats(rows, "confirmed");
+/**
+ * Seats counted against capacity, from a full roster, as they will be once
+ * the next sign-up has swept the event: an offer that has run out gives its
+ * seat up, unless a waitlisted sign-up is there to take it. Same rule as
+ * event_headcounts().held.
+ */
+export function countHeld(rows: RegistrationRow[], now: Date): number {
+  const lapsed = rows
+    .filter((row) => row.status === "offered" && row.offer_expires_at !== null && new Date(row.offer_expires_at) < now)
+    .reduce((total, row) => total + row.seats, 0);
+  const held = countSeats(rows, "offered") + countSeats(rows, "pending_organizer_confirmation") + countSeats(rows, "confirmed");
+  return held - Math.max(0, lapsed - countSeats(rows, "waitlisted"));
 }
 
 export function countSeats(rows: RegistrationRow[], status: RegistrationRow["status"]): number {

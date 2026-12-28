@@ -567,6 +567,279 @@ test("P2-03 the contact form hides what was typed once sent, and keeps it when s
   await close();
 });
 
+// ---------------------------------------------------------------------------
+// Review round 2 (PR #5 at a508e4d): each test below failed before its fix.
+// ---------------------------------------------------------------------------
+
+const BOTH = [390, 1440];
+const dietField = (state) => ({ id: nextId(), event_id: state.events[0].id, field_key: "diet", label: "飲食禁忌", field_type: "short_text", is_required: true, options: null, position: 1 });
+const guestRows = (state, statuses) =>
+  state.registrations.filter((row) => row.user_id === GUEST.id && row.event_id === state.events[0].id && (!statuses || statuses.includes(row.status)));
+
+for (const width of BOTH) {
+  const viewport = { width, height: 900 };
+
+  test(`R2-A a first-time host who retries a failed creation still has one identity (${width}px)`, async () => {
+    const state = createBackend();
+    state.faults.push({ on: "POST /rest/v1/events", times: 1, kind: "status" });
+    const { page, close } = await open("/app/events/new", { user: GUEST, state, viewport });
+    await page.getByLabel("名稱").fill("第一次辦");
+    await page.getByLabel("地點", { exact: true }).fill("巷口");
+    await page.getByRole("button", { name: "建立聚會" }).click();
+    await page.getByRole("alert").waitFor();
+    assert.equal(await page.getByLabel("名稱").inputValue(), "第一次辦", "the form keeps what was typed");
+    await page.getByRole("button", { name: "建立聚會" }).click();
+    await page.getByRole("heading", { name: "第一次辦" }).waitFor();
+    assert.equal(state.organizers.filter((organizer) => organizer.owner === GUEST.id).length, 1);
+    assert.equal(state.events.filter((event) => event.title === "第一次辦").length, 1);
+
+    await page.goto(`${origin}/app/events/new`);
+    await page.getByLabel("名稱").waitFor();
+    await page.waitForLoadState("networkidle");
+    assert.equal(await page.getByLabel("主辦身分").count(), 0, "one identity, so nothing to choose");
+    await close();
+  });
+
+  test(`R2-A a gathering whose creation reply is lost is found, not created twice (${width}px)`, async () => {
+    const state = createBackend();
+    state.faults.push({ on: "POST /rest/v1/events", times: 1, kind: "lost" });
+    const { page, close } = await open("/app/events/new", { state, viewport });
+    await page.getByLabel("名稱").fill("回覆遺失的聚會");
+    await page.getByLabel("地點", { exact: true }).fill("巷口");
+    await page.getByRole("button", { name: "建立聚會" }).click();
+    await page.getByRole("heading", { name: "回覆遺失的聚會" }).waitFor();
+    assert.equal(state.events.filter((event) => event.title === "回覆遺失的聚會").length, 1);
+    await close();
+
+    // Lost, and the look-up fails too: the next click must reuse the same
+    // gathering rather than make a second one.
+    const blind = createBackend();
+    blind.faults.push({ on: "POST /rest/v1/events", times: 1, kind: "lost" }, { on: "GET /rest/v1/events", times: 99, kind: "status" });
+    const second = await open("/app/events/new", { state: blind, viewport });
+    await second.page.getByLabel("名稱").fill("回覆遺失的聚會");
+    await second.page.getByLabel("地點", { exact: true }).fill("巷口");
+    await second.page.getByRole("button", { name: "建立聚會" }).click();
+    await second.page.getByRole("alert").waitFor();
+    blind.faults.length = 0;
+    await second.page.getByRole("button", { name: "建立聚會" }).click();
+    await second.page.getByRole("heading", { name: "回覆遺失的聚會" }).waitFor();
+    assert.equal(blind.events.filter((event) => event.title === "回覆遺失的聚會").length, 1);
+    await second.close();
+  });
+
+  test(`R2-B a guest whose add reply is lost is on the list once (${width}px)`, async () => {
+    const state = createBackend();
+    const named = (name) => state.registrations.filter((row) => row.manual_display_name === name && row.status === "confirmed");
+    state.faults.push({ on: "rpc/organizer_add_manual_participant", times: 1, kind: "lost" });
+    const { page, close } = await open("/app/e/event-rechao", { state, viewport });
+    await page.getByLabel("姓名").fill("新朋友");
+    await page.getByLabel("聯絡方式（選填）").fill("0900");
+    await page.getByRole("button", { name: "加入" }).click();
+    await page.getByRole("listitem").filter({ hasText: "新朋友" }).waitFor();
+    // The add is known to have landed, so the form is clear and silent.
+    await page.waitForFunction(() => document.querySelector('[aria-label="姓名"]').value === "");
+    assert.equal(await page.getByRole("alert").count(), 0);
+    assert.equal(named("新朋友").length, 1);
+
+    // Adding a second person with the same name on purpose still works.
+    await page.getByLabel("姓名").fill("新朋友");
+    await page.getByRole("button", { name: "加入" }).click();
+    await page.waitForFunction(() => document.querySelectorAll("li").length > 0 && [...document.querySelectorAll("li")].filter((li) => li.textContent.includes("新朋友")).length === 2);
+    assert.equal(named("新朋友").length, 2);
+
+    // Lost reply and a failed read-back: nothing can be sent again until
+    // the list is read, and reading it settles the add.
+    state.faults.push({ on: "rpc/organizer_add_manual_participant", times: 1, kind: "lost" }, { on: "GET /rest/v1/registrations", times: 99, kind: "status" });
+    await page.getByLabel("姓名").fill("晚到的人");
+    await page.getByRole("button", { name: "加入" }).click();
+    await page.getByText("讀不到最新狀態。").waitFor();
+    assert.equal(await page.getByRole("button", { name: "加入" }).isDisabled(), true);
+    state.faults.length = 0;
+    await page.getByRole("button", { name: "重試" }).click();
+    await page.getByRole("listitem").filter({ hasText: "晚到的人" }).waitFor();
+    await page.waitForFunction(() => document.querySelector('[aria-label="姓名"]').value === "");
+    assert.equal(named("晚到的人").length, 1);
+
+    // Never reached the server: said so, and what was typed stays.
+    state.faults.push({ on: "rpc/organizer_add_manual_participant", times: 1, kind: "abort" });
+    await page.getByLabel("姓名").fill("沒送出的人");
+    await page.getByRole("button", { name: "加入" }).click();
+    await page.getByText("沒有送出，請再試一次。").waitFor();
+    assert.equal(await page.getByLabel("姓名").inputValue(), "沒送出的人");
+    assert.equal(named("沒送出的人").length, 0);
+    await close();
+  });
+
+  test(`R2-C a sign-up cancelled elsewhere can be made again from the stale page (${width}px)`, async () => {
+    // Signed up fine; every read-back fails; meanwhile cancelled in another tab.
+    const state = createBackend();
+    const { page, close } = await open("/app/e/event-rechao", { user: GUEST, state, viewport });
+    await page.getByRole("button", { name: "我要參加" }).waitFor();
+    state.faults.push({ on: "GET /rest/v1/registrations", times: 99, kind: "status" });
+    await page.getByRole("button", { name: "我要參加" }).click();
+    await page.getByText("讀不到最新狀態。").waitFor();
+    guestRows(state, ["confirmed"])[0].status = "cancelled";
+    state.faults.length = 0;
+    await page.getByRole("button", { name: "重試" }).click();
+    await page.getByRole("button", { name: "我要參加" }).click();
+    await page.getByText("你已報名").waitFor();
+    assert.equal(guestRows(state, ["confirmed"]).length, 1);
+    assert.equal(guestRows(state).length, 2, "the cancelled row stays, a new one is made");
+    await close();
+
+    // Same, but the sign-up's own reply was lost, so the page still holds
+    // the old key when the retry is clicked.
+    const lost = createBackend();
+    const other = await open("/app/e/event-rechao", { user: GUEST, state: lost, viewport });
+    await other.page.getByRole("button", { name: "我要參加" }).waitFor();
+    lost.faults.push({ on: "rpc/register_for_event", times: 1, kind: "lost" }, { on: "GET /rest/v1/registrations", times: 99, kind: "status" });
+    await other.page.getByRole("button", { name: "我要參加" }).click();
+    await other.page.getByText("讀不到最新狀態。").waitFor();
+    guestRows(lost, ["confirmed"])[0].status = "cancelled";
+    lost.faults.length = 0;
+    await other.page.getByRole("button", { name: "重試" }).click();
+    await other.page.getByRole("button", { name: "我要參加" }).click();
+    await other.page.getByText("你已報名").waitFor();
+    assert.equal(guestRows(lost, ["confirmed"]).length, 1);
+    await other.close();
+  });
+}
+
+test("R2-C an unconfirmed sign-up sent again does not make a second registration", async () => {
+  const state = createBackend();
+  const { page, close } = await open("/app/e/event-rechao", { user: GUEST, state });
+  await page.getByRole("button", { name: "我要參加" }).waitFor();
+  state.faults.push({ on: "rpc/register_for_event", times: 1, kind: "lost" }, { on: "GET /rest/v1/registrations", times: 99, kind: "status" });
+  await page.getByRole("button", { name: "我要參加" }).click();
+  await page.getByText("讀不到最新狀態。").waitFor();
+  state.faults.length = 0;
+  await page.getByRole("button", { name: "重試" }).click();
+  await page.getByText("你已報名").waitFor();
+  assert.equal(guestRows(state).length, 1);
+  await close();
+});
+
+test("R2-A identities with the same name can be told apart", async () => {
+  const state = createBackend();
+  const twin = nextId();
+  state.organizers.push({ id: twin, slug: "aming-2", display_name: HOST.name, owner: "someone-else" });
+  state.memberships.push({ organizer_id: twin, user_id: HOST.id, role: "admin", created_at: "2026-02-01T00:00:00Z" });
+  const { page, close } = await open("/app/events/new", { state });
+  await page.getByLabel("主辦身分").waitFor();
+  const options = await page.getByLabel("主辦身分").locator("option:not([disabled])").allTextContents();
+  assert.equal(options.length, 2);
+  assert.equal(new Set(options).size, 2, `options must differ: ${options.join(" / ")}`);
+  await close();
+});
+
+test("R2-D a blank answer to a required question is not sent as an answer", async () => {
+  const state = createBackend();
+  state.fields.push(dietField(state));
+  const { page, close } = await open("/app/e/event-rechao", { user: GUEST, state });
+  await page.getByLabel("飲食禁忌").fill("   ");
+  await page.getByRole("button", { name: "我要參加" }).click();
+  await page.getByText("請填寫：飲食禁忌").waitFor();
+  assert.equal(guestRows(state).length, 0);
+  assert.equal(state.requests.filter((request) => request.includes("register_for_event")).length, 0);
+  await close();
+});
+
+test("R2-E a run-out offer does not make the page promise the waitlist", async () => {
+  // 3 seats: 2 confirmed, 1 offer that ran out an hour ago, nobody waiting.
+  const freeable = () => {
+    const state = createBackend();
+    const event = state.events[1];
+    event.capacity = 3;
+    state.registrations.push(makeRegistration(event, { user_id: nextId(), status: "offered", offer_expires_at: new Date(Date.now() - 3600000).toISOString() }));
+    return { state, event };
+  };
+  const free = freeable();
+  free.state.registrations = free.state.registrations.filter((row) => row.user_id !== GUEST.id);
+  free.state.registrations.push(makeRegistration(free.event, { manual_display_name: "王小明" }));
+  const { page, close } = await open("/app/e/event-breakfast", { user: GUEST, state: free.state });
+  await page.getByRole("button", { name: "我要參加" }).click();
+  await page.getByText("你已報名").waitFor();
+  await close();
+
+  // Same, but someone is waiting: the freed seat is theirs, so it is full.
+  const taken = freeable();
+  taken.state.registrations = taken.state.registrations.filter((row) => row.user_id !== GUEST.id);
+  taken.state.registrations.push(
+    makeRegistration(taken.event, { manual_display_name: "王小明" }),
+    makeRegistration(taken.event, { user_id: nextId(), status: "waitlisted" }),
+  );
+  const queued = await open("/app/e/event-breakfast", { user: GUEST, state: taken.state });
+  await queued.page.getByRole("button", { name: "排候補" }).click();
+  await queued.page.getByText("你在候補名單").waitFor();
+  await queued.close();
+});
+
+test("R2-F a listed gathering leaves the public list when its sign-up closes", async () => {
+  // Times are set when the page asks, so page start-up does not eat into them.
+  const later = new Date(Date.now() + 86400000).toISOString();
+  const row = (slug, title, closesIn) => ({ slug, title, starts_at: later, ends_at: later, closes_at: new Date(Date.now() + closesIn).toISOString(), location_name: "巷口", capacity: 8, going: 1 });
+  for (const path of ["/", "/gatherings/"]) {
+    const { page, close } = await open(path, {
+      user: null,
+      publicEvents: () => ({ body: [row("past", "早就截止", -1000), row("soon", "快截止了", 3000), row("open", "還能報名", 86400000)] }),
+    });
+    // In the reply but already closed (a cached reply): never drawn.
+    await page.getByRole("link", { name: /快截止了/ }).waitFor();
+    assert.equal(await page.getByRole("link", { name: /早就截止/ }).count(), 0);
+    // Closes while the page is open: taken off without a reload.
+    await page.getByRole("link", { name: /快截止了/ }).waitFor({ state: "detached", timeout: 8000 });
+    await page.getByRole("link", { name: /還能報名/ }).waitFor();
+    await close();
+  }
+
+  // The last one closes: the section goes with it.
+  const { page, close } = await open("/", { user: null, publicEvents: () => ({ body: [row("soon", "快截止了", 3000)] }) });
+  await page.getByRole("heading", { name: "正在相招" }).waitFor();
+  await page.getByRole("heading", { name: "正在相招" }).waitFor({ state: "hidden", timeout: 8000 });
+  await close();
+});
+
+test("R2-G the contact form refuses a message the mail would cut, and locks while sending", async () => {
+  const { page, close } = await open("/contact/", { user: null });
+  const posts = [];
+  let release;
+  await page.route("**/api/contact", async (route) => {
+    posts.push(route.request().postDataJSON());
+    await new Promise((resolve) => { release = resolve; });
+    return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ ok: false, error: "寄送失敗" }) });
+  });
+  const send = page.locator("[data-contact-form] [type=submit]");
+  await page.getByLabel("名字").fill("阿明");
+  await page.getByLabel("電子信箱").fill("ming@example.test");
+  await page.getByLabel("合作類型").selectOption("店家或場地方");
+
+  // One character over what the mail keeps: said so, nothing sent, nothing cut.
+  await page.getByLabel("想一起做什麼").fill("字".repeat(1801));
+  await send.click();
+  assert.match(await page.getByRole("alert").textContent(), /想一起做什麼.*1800.*1801/);
+  assert.equal(posts.length, 0);
+  assert.equal((await page.getByLabel("想一起做什麼").inputValue()).length, 1801);
+
+  // Exactly the limit goes out whole, and cannot be edited on the way.
+  await page.getByLabel("想一起做什麼").fill("字".repeat(1800));
+  await send.click();
+  await page.getByRole("button", { name: "送出中" }).waitFor();
+  for (const label of ["名字", "電子信箱", "電話或 LINE（選填）", "合作類型", "想一起做什麼"]) {
+    assert.equal(await page.getByLabel(label).isDisabled(), true, `${label} is locked while sending`);
+  }
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].message, "字".repeat(1800));
+  assert.deepEqual([posts[0].name, posts[0].email, posts[0].role, posts[0].page], ["阿明", "ming@example.test", "店家或場地方", "Gather Taiwan Contact"]);
+
+  // Failed: unlocked, and everything typed is still there.
+  release();
+  await page.getByText("寄送失敗").waitFor();
+  assert.equal(await page.getByLabel("想一起做什麼").isDisabled(), false);
+  assert.equal((await page.getByLabel("想一起做什麼").inputValue()).length, 1800);
+  assert.equal(await page.getByLabel("名字").inputValue(), "阿明");
+  await close();
+});
+
 // Long titles, at every width: unbroken Latin, a URL, long Chinese, mixed.
 const LONG_TITLES = [
   "A".repeat(60),

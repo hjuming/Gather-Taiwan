@@ -74,7 +74,7 @@ async function handlePublicEvents(request: Request, env: Env): Promise<Response>
   // An ISO timestamp has no "," or ")", so it needs no quoting inside and=().
   const now = new Date().toISOString();
   const query = new URLSearchParams({
-    select: "id,slug,title,starts_at,ends_at,location_name,location_address,capacity",
+    select: "id,slug,title,starts_at,ends_at,registration_closes_at,location_name,location_address,capacity",
     status: "eq.published",
     visibility: "eq.public",
     starts_at: `gt.${now}`,
@@ -102,25 +102,45 @@ async function handlePublicEvents(request: Request, env: Env): Promise<Response>
   const going = await fetchGoing(env, headers, rows.map((row) => row.id).filter((id) => typeof id === "string"));
 
   const text = (value: unknown) => (typeof value === "string" ? value : "");
+  // The lookups above took time, and the reply may sit in a cache after
+  // that. So: check again against the clock as it is now, tell the page
+  // when each sign-up closes so it can drop the entry itself, and let no
+  // cache keep the list past the next closing.
+  const answeredAt = Date.now();
   const events = rows
     .map((row) => ({
       slug: text(row.slug),
       title: text(row.title),
       starts_at: text(row.starts_at),
       ends_at: text(row.ends_at),
+      closes_at: closesAt(text(row.starts_at), text(row.registration_closes_at)),
       location_name: text(row.location_name) || null,
       location_address: text(row.location_address) || null,
       capacity: typeof row.capacity === "number" ? row.capacity : null,
       going: going.get(text(row.id)) ?? null,
     }))
-    .filter((event) => event.slug && event.title && event.starts_at && event.ends_at);
+    .filter((event) => event.slug && event.title && event.starts_at && event.ends_at && Date.parse(event.closes_at) > answeredAt);
 
+  const nextClosing = Math.min(...events.map((event) => Date.parse(event.closes_at)));
+  const maxAge = Math.min(PUBLIC_EVENTS_MAX_AGE, Math.floor((nextClosing - answeredAt) / 1000));
   return new Response(JSON.stringify(events), {
     headers: {
       "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "public, max-age=60, s-maxage=60",
+      "Cache-Control": maxAge >= 1 ? `public, max-age=${maxAge}, s-maxage=${maxAge}` : "no-store",
     },
   });
+}
+
+const PUBLIC_EVENTS_MAX_AGE = 60;
+
+/**
+ * When sign-up closes: its deadline, or the start time when there is none
+ * or the deadline is later, as in the database's event_registration_is_open().
+ */
+function closesAt(startsAt: string, registrationClosesAt: string): string {
+  const start = Date.parse(startsAt);
+  const deadline = Date.parse(registrationClosesAt);
+  return new Date(Number.isNaN(deadline) ? start : Math.min(start, deadline)).toISOString();
 }
 
 /**
