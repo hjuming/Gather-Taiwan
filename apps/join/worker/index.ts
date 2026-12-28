@@ -247,61 +247,116 @@ async function handlePublicEvents(request: Request, env: Env): Promise<Response>
     });
   }
 
+  const headers = {
+    apikey: env.SUPABASE_PUBLISHABLE_KEY ?? FALLBACK_PUBLISHABLE_KEY,
+    Accept: "application/json",
+  };
+  // "Open for sign-up", the same three conditions as the database's
+  // event_registration_is_open(): a gathering whose sign-up has closed is
+  // not something to invite people to, even before it ends.
+  // An ISO timestamp has no "," or ")", so it needs no quoting inside and=().
   const now = new Date().toISOString();
   const query = new URLSearchParams({
-    select: "slug,title,starts_at,ends_at,location_name,location_address,capacity,fee_amount,gathering_type,cover_image_url",
+    select:
+      "id,slug,title,starts_at,ends_at,registration_closes_at,location_name,location_address," +
+      "capacity,fee_amount,gathering_type,cover_image_url",
     status: "eq.published",
     visibility: "eq.public",
-    ends_at: `gte.${now}`,
+    starts_at: `gt.${now}`,
+    and:
+      `(or(registration_opens_at.is.null,registration_opens_at.lte.${now}),` +
+      `or(registration_closes_at.is.null,registration_closes_at.gt.${now}))`,
     order: "starts_at.asc",
     limit: "24",
   });
-  const response = await fetch(`${env.SUPABASE_URL}/rest/v1/events?${query.toString()}`, {
-    headers: {
-      apikey: env.SUPABASE_PUBLISHABLE_KEY ?? FALLBACK_PUBLISHABLE_KEY,
-      Accept: "application/json",
-    },
-  });
-
-  if (!response.ok) {
+  // Any failure here is "unavailable", never an empty list: the page must be
+  // able to tell "no gatherings" from "could not find out".
+  let rows: Record<string, unknown>[];
+  try {
+    const response = await fetch(`${env.SUPABASE_URL}/rest/v1/events?${query.toString()}`, { headers });
+    const payload = response.ok ? ((await response.json()) as unknown) : null;
+    if (!Array.isArray(payload)) throw new Error("events lookup failed");
+    rows = payload as Record<string, unknown>[];
+  } catch {
     return new Response(JSON.stringify({ error: "public_events_unavailable" }), {
       status: 502,
       headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
     });
   }
-
-  const payload = (await response.json()) as unknown;
-  const events = Array.isArray(payload)
-    ? payload.map((event) => {
-        const row = event as Record<string, unknown>;
-        const feeAmount = typeof row.fee_amount === "number" || typeof row.fee_amount === "string"
-          ? Number(row.fee_amount)
-          : Number.NaN;
-        return {
-          slug: typeof row.slug === "string" ? row.slug : "",
-          title: typeof row.title === "string" ? row.title : "",
-          starts_at: typeof row.starts_at === "string" ? row.starts_at : "",
-          ends_at: typeof row.ends_at === "string" ? row.ends_at : "",
-          location_name: typeof row.location_name === "string" ? row.location_name : null,
-          location_address: typeof row.location_address === "string" ? row.location_address : null,
-          capacity: typeof row.capacity === "number" ? row.capacity : null,
-          fee_amount: Number.isFinite(feeAmount) ? feeAmount : null,
-          gathering_type: typeof row.gathering_type === "string" && /^[a-z][a-z0-9_]{1,39}$/.test(row.gathering_type)
-            ? row.gathering_type
-            : null,
-          cover_image_url: typeof row.cover_image_url === "string" && isAllowedCoverImageUrl(row.cover_image_url)
-            ? row.cover_image_url
-            : null,
-        };
-      }).filter((event) => event.slug && event.title && event.starts_at && event.ends_at)
-    : [];
-
+  const going = await fetchGoing(env, headers, rows.map((row) => row.id).filter((id) => typeof id === "string"));
+  const text = (value: unknown) => (typeof value === "string" ? value : "");
+  // The lookups above took time, and the reply may sit in a cache after
+  // that. So: check again against the clock as it is now, tell the page
+  // when each sign-up closes so it can drop the entry itself, and let no
+  // cache keep the list past the next closing.
+  const answeredAt = Date.now();
+  const events = rows
+    .map((row) => {
+      const feeAmount = typeof row.fee_amount === "number" || typeof row.fee_amount === "string"
+        ? Number(row.fee_amount)
+        : Number.NaN;
+      return {
+        slug: text(row.slug),
+        title: text(row.title),
+        starts_at: text(row.starts_at),
+        ends_at: text(row.ends_at),
+        closes_at: closesAt(text(row.starts_at), text(row.registration_closes_at)),
+        location_name: text(row.location_name) || null,
+        location_address: text(row.location_address) || null,
+        capacity: typeof row.capacity === "number" ? row.capacity : null,
+        fee_amount: Number.isFinite(feeAmount) ? feeAmount : null,
+        gathering_type: /^[a-z][a-z0-9_]{1,39}$/.test(text(row.gathering_type)) ? text(row.gathering_type) : null,
+        cover_image_url: isAllowedCoverImageUrl(text(row.cover_image_url)) ? text(row.cover_image_url) : null,
+        going: going.get(text(row.id)) ?? null,
+      };
+    })
+    .filter((event) => event.slug && event.title && event.starts_at && event.ends_at && Date.parse(event.closes_at) > answeredAt);
+  const nextClosing = Math.min(...events.map((event) => Date.parse(event.closes_at)));
+  const maxAge = Math.min(PUBLIC_EVENTS_MAX_AGE, Math.floor((nextClosing - answeredAt) / 1000));
   return new Response(JSON.stringify(events), {
     headers: {
       "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "public, max-age=60, s-maxage=60",
+      "Cache-Control": maxAge >= 1 ? `public, max-age=${maxAge}, s-maxage=${maxAge}` : "no-store",
     },
   });
+}
+
+const PUBLIC_EVENTS_MAX_AGE = 60;
+
+/**
+ * When sign-up closes: its deadline, or the start time when there is none
+ * or the deadline is later, as in the database's event_registration_is_open().
+ */
+function closesAt(startsAt: string, registrationClosesAt: string): string {
+  const start = Date.parse(startsAt);
+  const deadline = Date.parse(registrationClosesAt);
+  return new Date(Number.isNaN(deadline) ? start : Math.min(start, deadline)).toISOString();
+}
+
+/**
+ * Attendance per event id, from event_headcounts() with the public key.
+ * The count is an extra: whatever goes wrong with it, the events are still
+ * listed, with the count unknown (absent here, null in the response)
+ * rather than 0.
+ */
+async function fetchGoing(env: Env, headers: Record<string, string>, eventIds: string[]): Promise<Map<string, number>> {
+  const going = new Map<string, number>();
+  if (eventIds.length === 0) return going;
+  try {
+    const response = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/event_headcounts`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ p_event_ids: eventIds }),
+    });
+    if (!response.ok) return going;
+    const payload = (await response.json()) as unknown;
+    for (const row of (Array.isArray(payload) ? payload : []) as Record<string, unknown>[]) {
+      if (typeof row.event_id === "string" && typeof row.going === "number") going.set(row.event_id, row.going);
+    }
+  } catch {
+    going.clear();
+  }
+  return going;
 }
 
 async function handleEventSummary(request: Request, env: Env): Promise<Response> {

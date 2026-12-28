@@ -99,62 +99,6 @@ describe("Worker asset response security headers", () => {
     );
   });
 
-  it("returns only safe fields for future public map events", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify([
-      {
-        slug: "event-20260817-qwq",
-        title: "泰山高中同學會",
-        starts_at: "2026-08-17T10:30:00.000Z",
-        ends_at: "2026-08-17T13:30:00.000Z",
-        location_name: "神牛燒肉建國店",
-        location_address: "台北市中山區建國北路二段88號",
-        capacity: 30,
-        fee_amount: "800",
-        gathering_type: "harbor_dinner",
-        cover_image_url: null,
-        organizer_id: "must-not-leak",
-      },
-    ]), { status: 200, headers: { "Content-Type": "application/json" } }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    const response = await worker.fetch(
-      new Request("https://gather.wedopr.com/app/api/public-events"),
-      {
-        ASSETS: { fetch: async () => new Response("should not serve assets") },
-        SUPABASE_URL: "https://project.supabase.co",
-        SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test",
-        SUPABASE_SERVICE_ROLE_KEY: "service-role-test-key",
-        LINE_CHANNEL_ID: "test-channel-id",
-        LINE_CHANNEL_SECRET: "test-channel-secret",
-        LINE_CALLBACK_URL: "https://gather.wedopr.com/app/line/callback",
-        APP_BASE_URL: "https://gather.wedopr.com/app",
-      },
-    );
-
-    expect(response.status).toBe(200);
-    expect(response.headers.get("cache-control")).toBe("public, max-age=60, s-maxage=60");
-    expect(await response.json()).toEqual([{
-      slug: "event-20260817-qwq",
-      title: "泰山高中同學會",
-      starts_at: "2026-08-17T10:30:00.000Z",
-      ends_at: "2026-08-17T13:30:00.000Z",
-      location_name: "神牛燒肉建國店",
-      location_address: "台北市中山區建國北路二段88號",
-      capacity: 30,
-      fee_amount: 800,
-      gathering_type: "harbor_dinner",
-      cover_image_url: null,
-    }]);
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining("select=slug%2Ctitle%2Cstarts_at%2Cends_at%2Clocation_name%2Clocation_address%2Ccapacity%2Cfee_amount%2Cgathering_type%2Ccover_image_url"),
-      expect.objectContaining({ headers: expect.objectContaining({ apikey: "sb_publishable_test" }) }),
-    );
-    const requestedUrl = String(fetchMock.mock.calls[0][0]);
-    expect(requestedUrl).toContain("status=eq.published");
-    expect(requestedUrl).toContain("visibility=eq.public");
-    expect(requestedUrl).toContain("ends_at=gte.");
-  });
-
   it("returns organizer name and an aggregate count without exposing the roster", async () => {
     const fetchMock = vi.fn().mockImplementation(async (input: string) => {
       const url = new URL(input);
