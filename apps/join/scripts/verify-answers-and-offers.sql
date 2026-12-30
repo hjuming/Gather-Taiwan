@@ -169,9 +169,9 @@ set local role authenticated;
 set local request.jwt.claim.sub = 'a0000000-0000-4000-8000-000000000025';
 
 insert into expectations
-select 'E run out, nobody waiting: the seat counts as free; someone waiting: it is theirs',
+select 'E run out, nobody waiting: the seat counts as free; someone waiting: it is theirs and they no longer count as waiting',
        string_agg(e.slug || ' ' || h.going || '/' || h.waitlisted || '/' || h.held, ', ' order by e.slug),
-       'r2-free 2/0/2, r2-queued 2/1/3'
+       'r2-free 2/0/2, r2-queued 2/0/3'
 from public.event_headcounts(array[:'free_id', :'queued_id']::uuid[]) h join public.events e on e.id = h.event_id;
 reset role;
 insert into expectations

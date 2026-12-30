@@ -121,6 +121,58 @@ insert into expectations values
    pg_temp.roster(:'pools_id'),
    'A=removed_by_organizer/public, B=confirmed/public, U4=confirmed/invite, U5=waitlisted/invite, U6=offered/public');
 
+-- ---------------------------------------------------------------------------
+-- event_headcounts() (20261230010000) must read the same before and after
+-- the sweep settles a run-out offer. Here U6's public offer runs out while
+-- the only one waiting is U5, in the invite pool.
+-- ---------------------------------------------------------------------------
+create function pg_temp.counts(p_event_id uuid) returns text language plpgsql as $$
+declare
+  v_counts text;
+begin
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claim.sub', 'c0000000-0000-4000-8000-000000000000', true);
+  select h.going || '/' || h.waitlisted || '/' || h.held into v_counts
+  from public.event_headcounts(array[p_event_id]) h;
+  perform set_config('role', 'postgres', true);
+  return v_counts;
+end $$;
+
+-- What is seen inside a savepoint is kept in psql variables: rolling the
+-- savepoint back would undo rows written to the expectations table.
+savepoint pools_apart;
+set local session_replication_role = replica;
+update public.registrations set offered_at = now() - interval '25 hours', offer_expires_at = now() - interval '1 hour'
+where event_id = :'pools_id' and status = 'offered';
+set local session_replication_role = origin;
+select pg_temp.counts(:'pools_id') as apart_before \gset
+select public.sweep_event_locked(:'pools_id');
+select pg_temp.counts(:'pools_id') as apart_after, pg_temp.roster(:'pools_id') as apart_roster \gset
+rollback to savepoint pools_apart;
+insert into expectations values
+  ('pools apart, before the sweep: the run-out public seat is free, the invitee still waits', :'apart_before', '2/1/2'),
+  ('pools apart, after the sweep: the same numbers', :'apart_after', '2/1/2'),
+  ('pools apart: the sweep left the invitee waiting', :'apart_roster',
+   'A=removed_by_organizer/public, B=confirmed/public, U4=confirmed/invite, U5=waitlisted/invite, U6=offer_expired/public');
+
+-- The same, but the reserve's deadline has passed: the sweep will merge the
+-- pools, so the invitee does take the seat, and is counted that way first.
+savepoint pools_due;
+set local session_replication_role = replica;
+update public.registrations set offered_at = now() - interval '25 hours', offer_expires_at = now() - interval '1 hour'
+where event_id = :'pools_id' and status = 'offered';
+update public.events set invite_pool_deadline = now() - interval '1 minute' where id = :'pools_id';
+set local session_replication_role = origin;
+select pg_temp.counts(:'pools_id') as due_before \gset
+select public.sweep_event_locked(:'pools_id');
+select pg_temp.counts(:'pools_id') as due_after, pg_temp.roster(:'pools_id') as due_roster \gset
+rollback to savepoint pools_due;
+insert into expectations values
+  ('deadline passed, before the sweep: the invitee is counted as taking the seat', :'due_before', '2/0/3'),
+  ('deadline passed, after the sweep: the same numbers', :'due_after', '2/0/3'),
+  ('deadline passed: the sweep offered the seat to the invitee', :'due_roster',
+   'A=removed_by_organizer/public, B=confirmed/public, U4=confirmed/invite, U5=offered/invite, U6=offer_expired/public');
+
 -- Once the invite pool is released there is one queue: U5 is next.
 set local session_replication_role = replica;
 update public.events set invite_pool_deadline = now() - interval '1 hour', invite_pool_released_at = now() where id = :'pools_id';
@@ -303,8 +355,8 @@ begin
   if exists (select 1 from expectations where actual is distinct from expected) then
     raise exception 'manual removal verification failed';
   end if;
-  if (select count(*) from expectations) <> 28 then
-    raise exception 'expected 28 checks to run, ran %', (select count(*) from expectations);
+  if (select count(*) from expectations) <> 34 then
+    raise exception 'expected 34 checks to run, ran %', (select count(*) from expectations);
   end if;
 end $$;
 \echo 'manual removal promotion: all checks passed'

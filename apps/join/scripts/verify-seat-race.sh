@@ -50,20 +50,33 @@ SQL
 EVENT_ID=$(run -c "select id from public.events where slug = 'seat-race'")
 
 # One call as one guest; retried on deadlock or serialization failure, which
-# the engine documents as the caller's job.
+# the engine documents as the caller's job. A third argument names the
+# refusals this call is allowed to meet (a pattern on the error text); any
+# other failure fails the run.
 as_guest() {
-  local guest=$1 sql=$2 attempt
+  local guest=$1 sql=$2 allowed=${3:-} attempt out
   for attempt in 1 2 3 4 5 6; do
     if out=$(psql -X -q -At -v ON_ERROR_STOP=1 -c "set role authenticated" -c "set request.jwt.claim.sub = '$(uid "$guest")'" -c "$sql" 2>&1); then
       return 0
     fi
+    if [ -n "$allowed" ] && grep -qE "$allowed" <<<"$out"; then return 0; fi
     grep -qE 'deadlock detected|could not serialize' <<<"$out" || { echo "guest $guest: $out" >&2; return 1; }
     sleep "0.$attempt"
   done
   echo "guest $guest: still failing after retries" >&2
   return 1
 }
-register() { as_guest "$1" "select public.register_for_event('$EVENT_ID', 'race-$1-$2', '{\"diet\":\"guest $1\"}')"; }
+register() { as_guest "$1" "select public.register_for_event('$EVENT_ID', 'race-$1-$2', '{\"diet\":\"guest $1\"}')" "${3:-}"; }
+# Of two identical requests in flight, the second is refused in one of
+# these ways and nothing else.
+TWIN='already in progress|duplicate key value violates unique constraint "idempotency_requests'
+# Waits for every background call; any that failed fails the run.
+settle() {
+  local what=$1 pid failed=0
+  shift
+  for pid in "$@"; do wait "$pid" || failed=1; done
+  [ "$failed" = 0 ] || { echo "$what: a call failed in a way that is not expected" >&2; exit 1; }
+}
 
 check() {
   run -v label="$1" -v capacity=$CAPACITY -v event="$EVENT_ID" <<'SQL'
@@ -88,6 +101,8 @@ from public.registrations where event_id = :'event' and status in ('offered', 'p
 select pg_temp.must(not exists (
   select 1 from public.registrations
   where event_id = :'event' and status in ('offered', 'pending_organizer_confirmation', 'confirmed', 'waitlisted')
+    -- Entries the host typed in have no account; two of them are two guests.
+    and user_id is not null
   group by user_id having count(*) > 1), 'someone holds two active registrations');
 select pg_temp.must(
   (select count(*) from public.registrations where event_id = :'event')
@@ -107,12 +122,12 @@ SQL
 # refuses the other (23505 or 55P03); neither may create a second row.
 pids=()
 for guest in $(seq 1 $GUESTS); do
-  (register "$guest" a 2>/dev/null || true) &
+  register "$guest" a "$TWIN" &
   pids+=($!)
-  (register "$guest" a 2>/dev/null || true) &
+  register "$guest" a "$TWIN" &
   pids+=($!)
 done
-for pid in "${pids[@]}"; do wait "$pid"; done
+settle "concurrent sign-ups" "${pids[@]}"
 check "after $GUESTS concurrent sign-ups (each sent twice)"
 # Sent again afterwards, the same request returns the registration it made.
 for guest in $(seq 1 $GUESTS); do
@@ -128,12 +143,12 @@ check "after replaying every sign-up"
 pids=()
 for guest in $(seq 1 2 $GUESTS); do
   id=$(run -c "select id from public.registrations where event_id = '$EVENT_ID' and user_id = '$(uid "$guest")'")
-  (as_guest "$guest" "select public.cancel_registration('$id', 'race-cancel-$guest')" 2>/dev/null || true) &
+  as_guest "$guest" "select public.cancel_registration('$id', 'race-cancel-$guest')" "$TWIN" &
   pids+=($!)
-  (as_guest "$guest" "select public.cancel_registration('$id', 'race-cancel-$guest')" 2>/dev/null || true) &
+  as_guest "$guest" "select public.cancel_registration('$id', 'race-cancel-$guest')" "$TWIN" &
   pids+=($!)
 done
-for pid in "${pids[@]}"; do wait "$pid"; done
+settle "concurrent cancellations" "${pids[@]}"
 [ "$(run -c "select count(*) from public.registrations where event_id = '$EVENT_ID' and status = 'cancelled'")" = "$((GUESTS / 2))" ] \
   || { echo "expected exactly $((GUESTS / 2)) cancelled" >&2; exit 1; }
 check "after $((GUESTS / 2)) concurrent cancellations (each sent twice)"
@@ -149,5 +164,23 @@ failed=0
 for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
 [ "$failed" = 0 ] || { echo "a mixed call failed" >&2; exit 1; }
 check "after mixed sign-ups and cancellations"
+
+# 4. The host's "add this guest" request arrives four times at once
+# (20261230020000): one entry, and a later copy returns that entry.
+pids=()
+for copy in 1 2 3 4; do
+  as_guest 0 "select public.organizer_add_manual_participant_once('$EVENT_ID', 'Walk-in', null, 'confirmed', 'race-add')" "$TWIN" &
+  pids+=($!)
+done
+settle "concurrent manual adds" "${pids[@]}"
+as_guest 0 "select public.organizer_add_manual_participant_once('$EVENT_ID', 'Walk-in', null, 'confirmed', 'race-add')"
+as_guest 0 "select public.organizer_add_manual_participant_once('$EVENT_ID', 'Walk-in', null, 'confirmed', 'race-add-another')"
+[ "$(run -c "select count(*) from public.registrations where event_id = '$EVENT_ID' and manual_display_name = 'Walk-in'")" = 2 ] \
+  || { echo "expected one entry per request key: two in all" >&2; exit 1; }
+# The general check does not apply from here on: it expects an answer per
+# entry, and entries the host types in have none.
+[ "$(run -c "select count(*) <= $CAPACITY from public.registrations where event_id = '$EVENT_ID' and status in ('offered','pending_organizer_confirmation','confirmed')")" = t ] \
+  || { echo "more seats held than the capacity after the manual adds" >&2; exit 1; }
+echo "after the same manual add sent four times at once: one entry per request key"
 
 echo "seat race: all checks passed"

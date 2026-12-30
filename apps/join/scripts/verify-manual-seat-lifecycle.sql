@@ -17,56 +17,52 @@ begin
 exception when others then
   return sqlstate;
 end $$;
-create function pg_temp.roster(p_event_id uuid) returns text language sql as $$
-  select string_agg(coalesce(r.manual_display_name, u.display_name) || '=' || r.status, ', ' order by r.created_at, r.id)
+-- Reads as the owner so it lists every row whoever is asking.
+create function pg_temp.roster(p_event_id uuid) returns text language sql security definer as $$
+  select string_agg(
+    coalesce(r.manual_display_name, u.display_name) || '=' || r.status, ', '
+    -- created_at is the transaction's start for every row here, so the
+    -- listing follows the order the entries were made in, by name.
+    order by array_position(array['A','W','W2','U1','U2','U3','U4','U5','U6','U7','U8','C','X'], coalesce(r.manual_display_name, u.display_name)), r.id
+  )
   from public.registrations r left join public.users u on u.id = r.user_id
   where r.event_id = p_event_id
 $$;
 -- One gathering of 1 seat in the state the review describes: A (manual)
 -- seated then removed, so W (manual) has the seat held; U1 waits; U2 signs
 -- up afterwards and waits behind U1. Guests are users n and n+1.
--- Runs as the owner so it can space the rows out in time: inside one call
--- every row would otherwise share a timestamp and the queue order would be
--- decided by random ids.
-create function pg_temp.line_up(p_slug text, p_first_guest integer) returns uuid
-language plpgsql security definer as $$
+--
+-- The queue is ordered by waitlisted_at, which is the time of the
+-- statement that queued the entry. Each step below is therefore its own
+-- statement, so the order is fixed without touching any timestamp and
+-- without any privilege beyond the "authenticated" role.
+create function pg_temp.as_user(p_user integer) returns void language sql as $$
+  select set_config('request.jwt.claim.sub', 'e0000000-0000-4000-8000-' || lpad(p_user::text, 12, '0'), true)
+$$;
+create function pg_temp.seat_a_and_queue_w(p_slug text) returns uuid language plpgsql as $$
 declare
-  v_host constant uuid := 'e0000000-0000-4000-8000-000000000000';
   v_event uuid;
-  v_a uuid;
-  v_step integer := 0;
-  v_row record;
 begin
-  perform set_config('request.jwt.claim.sub', v_host::text, true);
+  perform pg_temp.as_user(0);
   insert into public.events (organizer_id, created_by_user_id, slug, title, status, visibility, timezone, starts_at, ends_at, capacity, roster_show_capacity)
-  select id, v_host, p_slug, p_slug, 'published', 'unlisted', 'Asia/Taipei', now() + interval '5 days', now() + interval '5 days 2 hours', 1, true
+  select id, auth.uid(), p_slug, p_slug, 'published', 'unlisted', 'Asia/Taipei', now() + interval '5 days', now() + interval '5 days 2 hours', 1, true
   from public.organizers where slug = 'r7-org'
   returning id into v_event;
-  v_a := public.organizer_add_manual_participant(v_event, 'A', null, 'confirmed');
+  perform public.organizer_add_manual_participant(v_event, 'A', null, 'confirmed');
   perform public.organizer_add_manual_participant(v_event, 'W', null, 'waitlisted');
-  perform set_config('request.jwt.claim.sub', 'e0000000-0000-4000-8000-' || lpad(p_first_guest::text, 12, '0'), true);
-  perform public.register_for_event(v_event, p_slug || '-first');
-
-  -- A, then W, then the first guest: one minute apart, all in the past.
-  perform set_config('session_replication_role', 'replica', true);
-  for v_row in
-    select r.id from public.registrations r where r.event_id = v_event
-    order by (r.manual_display_name = 'A') desc nulls last, (r.manual_display_name = 'W') desc nulls last
-  loop
-    update public.registrations
-    set created_at = now() - interval '1 hour' + v_step * interval '1 minute',
-        waitlisted_at = case when waitlisted_at is null then null else now() - interval '1 hour' + v_step * interval '1 minute' end
-    where id = v_row.id;
-    v_step := v_step + 1;
-  end loop;
-  perform set_config('session_replication_role', 'origin', true);
-
-  perform set_config('request.jwt.claim.sub', v_host::text, true);
-  perform public.organizer_remove_manual_participant(v_a);
-  perform set_config('request.jwt.claim.sub', 'e0000000-0000-4000-8000-' || lpad((p_first_guest + 1)::text, 12, '0'), true);
-  perform public.register_for_event(v_event, p_slug || '-second');
-  perform set_config('request.jwt.claim.sub', v_host::text, true);
   return v_event;
+end $$;
+create function pg_temp.guest_queues(p_event uuid, p_guest integer) returns void language plpgsql as $$
+begin
+  perform pg_temp.as_user(p_guest);
+  perform public.register_for_event(p_event, 'r7-' || p_event || '-' || p_guest);
+end $$;
+create function pg_temp.host_removes_a(p_event uuid) returns void language plpgsql as $$
+begin
+  perform pg_temp.as_user(0);
+  perform public.organizer_remove_manual_participant(
+    (select id from public.registrations where event_id = p_event and manual_display_name = 'A')
+  );
 end $$;
 
 insert into auth.users (id)
@@ -80,10 +76,23 @@ from generate_series(0, 20) n;
 set local role authenticated;
 set local request.jwt.claim.sub = :'host';
 select public.create_organizer('r7-org', 'R7 Org') \gset
-select pg_temp.line_up('r7-cancel', 1) as cancel_id \gset
-select pg_temp.line_up('r7-edit', 3) as edit_id \gset
-select pg_temp.line_up('r7-release', 5) as release_id \gset
-select pg_temp.line_up('r7-stale', 7) as stale_id \gset
+select pg_temp.seat_a_and_queue_w('r7-cancel') as cancel_id \gset
+select pg_temp.guest_queues(:'cancel_id', 1);
+select pg_temp.host_removes_a(:'cancel_id');
+select pg_temp.guest_queues(:'cancel_id', 2);
+select pg_temp.seat_a_and_queue_w('r7-edit') as edit_id \gset
+select pg_temp.guest_queues(:'edit_id', 3);
+select pg_temp.host_removes_a(:'edit_id');
+select pg_temp.guest_queues(:'edit_id', 4);
+select pg_temp.seat_a_and_queue_w('r7-release') as release_id \gset
+select pg_temp.guest_queues(:'release_id', 5);
+select pg_temp.host_removes_a(:'release_id');
+select pg_temp.guest_queues(:'release_id', 6);
+select pg_temp.seat_a_and_queue_w('r7-stale') as stale_id \gset
+select pg_temp.guest_queues(:'stale_id', 7);
+select pg_temp.host_removes_a(:'stale_id');
+select pg_temp.guest_queues(:'stale_id', 8);
+select pg_temp.as_user(0);
 reset role;
 insert into expectations values
   ('the line-up: seat held for W, two guests waiting', pg_temp.roster(:'cancel_id'),
@@ -93,13 +102,20 @@ insert into expectations values
 -- 1. Cancelling the whole gathering. Add a confirmed manual guest and a
 --    waitlisted manual guest too, so every kind of row is present.
 -- ---------------------------------------------------------------------------
-set local session_replication_role = replica;
-update public.events set capacity = 2 where id = :'cancel_id';
-set local session_replication_role = origin;
+-- The host confirms W, so the list has a confirmed entry without an
+-- account; C asks for a seat, finds none and waits; X is added waiting.
 set local role authenticated;
 set local request.jwt.claim.sub = :'host';
+select public.organizer_edit_manual_participant(
+  (select id from public.registrations where event_id = :'cancel_id' and manual_display_name = 'W'),
+  null, null, 'confirmed'
+);
 select public.organizer_add_manual_participant(:'cancel_id', 'C', null, 'confirmed') \gset
 select public.organizer_add_manual_participant(:'cancel_id', 'X', null, 'waitlisted') \gset
+insert into expectations
+select 'before cancelling: a confirmed and two waiting entries without an account, two guests waiting',
+       pg_temp.roster(:'cancel_id'),
+       'A=removed_by_organizer, W=confirmed, U1=waitlisted, U2=waitlisted, C=waitlisted, X=waitlisted';
 set local request.jwt.claim.sub = :'outsider';
 insert into expectations values
   ('someone who is not the host cannot cancel the gathering',
@@ -233,8 +249,8 @@ begin
   if exists (select 1 from expectations where actual is distinct from expected) then
     raise exception 'manual seat lifecycle verification failed';
   end if;
-  if (select count(*) from expectations) <> 29 then
-    raise exception 'expected 29 checks to run, ran %', (select count(*) from expectations);
+  if (select count(*) from expectations) <> 30 then
+    raise exception 'expected 30 checks to run, ran %', (select count(*) from expectations);
   end if;
 end $$;
 \echo 'manual seat lifecycle: all checks passed'
