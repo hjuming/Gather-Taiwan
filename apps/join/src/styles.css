@@ -690,3 +690,15 @@ summary {
 .roster-entry select {
   width: auto;
 }
+
+/* Seats waiting on the host: the one thing on the list that needs doing. */
+
+.roster-awaiting,
+.roster-entry--awaiting {
+  padding-left: var(--s3);
+  border-left: var(--s1) solid var(--accent);
+}
+
+.roster-awaiting strong {
+  font-size: var(--t3);
+}

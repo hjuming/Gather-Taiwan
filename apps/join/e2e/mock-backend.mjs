@@ -152,6 +152,10 @@ export function createBackend() {
     // slug -> password that lifts `hidden` for whoever enters it.
     passwords: {},
     idempotency: new Map(),
+    // "<userId>:<key>" -> registration id, for organizer_add_manual_participant_once.
+    manualAdds: new Map(),
+    // Paths of cover pictures sent to storage.
+    uploads: [],
     // Faults to inject, first match wins: { on: "GET /rest/v1/event_fields",
     // times: 99, kind: "status" | "abort" | "lost" }. Reads are retried by
     // the client, so a read fault has to outlast the retries to be seen. "lost" runs the request
@@ -169,7 +173,8 @@ export function eventSummary(state, slug) {
   const showCapacity = event.roster_show_capacity === true && typeof event.capacity === "number";
   return {
     organizerDisplayName: organizer?.display_name ?? null,
-    registrationCount: showCapacity ? headcount(state, event.id).held : null,
+    // Attendance, as the Worker counts it: confirmed seats (the mock has no invitees).
+    registrationCount: showCapacity ? headcount(state, event.id).going : null,
     capacity: event.capacity,
     showCapacity,
   };
@@ -378,6 +383,24 @@ function rpc(state, name, args, userId) {
       }
       return null;
     }
+    case "organizer_add_manual_participant_once": {
+      // 20261230020000: one entry per request key; a full gathering waits.
+      const made = state.manualAdds.get(`${userId}:${args.p_idempotency_key}`);
+      if (made) return made;
+      const event = state.events.find((candidate) => candidate.id === args.p_event_id);
+      if (!isAdmin(state, event.organizer_id, userId)) throw new Refusal("42501", "only an owner or admin may manage the participant roster", 403);
+      const full = event.capacity != null && headcount(state, event.id).held >= event.capacity;
+      const row = makeRegistration(event, {
+        manual_display_name: args.p_display_name,
+        manual_contact: args.p_contact,
+        added_by_user_id: userId,
+        status: full ? "waitlisted" : "confirmed",
+        waitlisted_at: full ? new Date().toISOString() : null,
+      });
+      state.registrations.push(row);
+      state.manualAdds.set(`${userId}:${args.p_idempotency_key}`, row.id);
+      return row.id;
+    }
     case "organizer_add_manual_participant": {
       const event = state.events.find((candidate) => candidate.id === args.p_event_id);
       const row = makeRegistration(event, {
@@ -489,6 +512,11 @@ export async function installBackend(page, state, { user = HOST, latency = 0 } =
       return fault?.kind === "lost" ? route.abort("connectionreset") : json(result);
     }
 
+    if (url.pathname.startsWith("/storage/v1/object/")) {
+      if (method === "POST") state.uploads.push(url.pathname.replace("/storage/v1/object/", ""));
+      return json({ Key: url.pathname.replace("/storage/v1/object/", "") });
+    }
+
     const table = url.pathname.replace("/rest/v1/", "");
     const wantsObject = (request.headers().accept ?? "").includes("vnd.pgrst.object");
 
@@ -510,6 +538,9 @@ export async function installBackend(page, state, { user = HOST, latency = 0 } =
     }
 
     const rows = tableRows(state, table, userId).filter(parseFilters(url));
+    if (method === "PATCH") {
+      for (const row of rows) Object.assign(row, request.postDataJSON());
+    }
     for (const term of (url.searchParams.get("order") ?? "").split(",").filter(Boolean).reverse()) {
       const [column, direction] = term.split(".");
       rows.sort((a, b) => String(a[column]).localeCompare(String(b[column])) * (direction === "desc" ? -1 : 1));

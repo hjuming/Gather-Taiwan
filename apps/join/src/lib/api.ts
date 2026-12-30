@@ -249,6 +249,27 @@ export async function organizerAddManualParticipant(
   return data as string;
 }
 
+/**
+ * The same add, sent again with the same key, returns the entry it made
+ * instead of making another. See 20261230020000_manual_add_once.sql.
+ */
+export async function organizerAddManualParticipantOnce(
+  eventId: string,
+  displayName: string,
+  contact: string,
+  idempotencyKey: string,
+): Promise<string> {
+  const { data, error } = await supabase.rpc("organizer_add_manual_participant_once", {
+    p_event_id: eventId,
+    p_display_name: displayName,
+    p_contact: contact || null,
+    p_status: "confirmed",
+    p_idempotency_key: idempotencyKey,
+  });
+  if (error) throw error;
+  return data as string;
+}
+
 export async function organizerEditManualParticipant(
   registrationId: string,
   updates: { displayName?: string; contact?: string; status?: RegistrationStatus },

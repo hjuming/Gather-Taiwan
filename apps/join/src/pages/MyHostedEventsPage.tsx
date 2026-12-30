@@ -197,7 +197,7 @@ export default function MyHostedEventsPage() {
                 <h2><Link to={`/e/${event.slug}`}>{event.title}</Link></h2>
                 {counts.has(event.id) && (
                   <strong aria-label="出席人數">
-                    {counts.get(event.id)!.held}{event.capacity ? ` / ${event.capacity}` : ""} 人
+                    {counts.get(event.id)!.going}{event.capacity ? ` / ${event.capacity}` : ""} 人
                   </strong>
                 )}
               </div>
@@ -206,6 +206,10 @@ export default function MyHostedEventsPage() {
                   event.status === "published" ? null : STATUS_LABEL[event.status],
                   formatEventDate(event),
                   event.location_name,
+                  // Seats held but not yet attendance: offered, or waiting on the host.
+                  counts.has(event.id) && counts.get(event.id)!.held > counts.get(event.id)!.going
+                    ? `保留中 ${counts.get(event.id)!.held - counts.get(event.id)!.going}`
+                    : null,
                   counts.get(event.id)?.waitlisted ? `候補 ${counts.get(event.id)!.waitlisted}` : null,
                 ].filter(Boolean).join("・")}
               </p>

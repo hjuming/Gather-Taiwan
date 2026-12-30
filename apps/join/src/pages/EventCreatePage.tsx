@@ -118,6 +118,26 @@ export default function EventCreatePage() {
     setStartsAt(next);
   }
 
+  /**
+   * Uploads the chosen picture for a gathering that exists, then opens it.
+   * When the upload fails the edit page opens instead and says so; the
+   * gathering is never made again for the sake of its picture.
+   */
+  async function finishWithCover(created: { id: string; slug: string }) {
+    if (coverFile) {
+      let uploadedCoverUrl: string | null = null;
+      try {
+        uploadedCoverUrl = await uploadEventCover(created.id, coverFile);
+        await updateEventCover(created.id, uploadedCoverUrl);
+      } catch {
+        if (uploadedCoverUrl) await removeEventCover(uploadedCoverUrl).catch(() => undefined);
+        navigate(`/e/${created.slug}/edit?coverUpload=failed`, { replace: true });
+        return;
+      }
+    }
+    navigate(`/e/${created.slug}`);
+  }
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
@@ -192,23 +212,14 @@ export default function EventCreatePage() {
         gatheringType,
         coverImageUrl: coverFile ? null : coverImageUrl,
       });
-      if (coverFile) {
-        let uploadedCoverUrl: string | null = null;
-        try {
-          uploadedCoverUrl = await uploadEventCover(event_.id, coverFile);
-          await updateEventCover(event_.id, uploadedCoverUrl);
-        } catch {
-          if (uploadedCoverUrl) await removeEventCover(uploadedCoverUrl).catch(() => undefined);
-          navigate(`/e/${event_.slug}/edit?coverUpload=failed`, { replace: true });
-          return;
-        }
-      }
-      navigate(`/e/${event_.slug}`);
+      await finishWithCover(event_);
     } catch (err) {
+      // No answer does not mean no gathering: look for the one this form
+      // would have made, and carry on from there instead of making another.
       const slug = attempt.current?.slug;
       const existing = slug ? await getEventBySlug(slug).catch(() => null) : null;
       if (existing && existing.organizer_id === organizerId) {
-        navigate(`/e/${existing.slug}`);
+        await finishWithCover(existing);
         return;
       }
       setError(err instanceof Error ? err.message : "建立活動失敗");

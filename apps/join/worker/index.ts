@@ -427,7 +427,9 @@ async function handleEventSummary(request: Request, env: Env): Promise<Response>
     const registrationQuery = new URLSearchParams({
       select: "seats",
       event_id: `eq.${event.id}`,
-      status: "in.(offered,pending_organizer_confirmation,confirmed)",
+      // Attendance is who is coming: confirmed seats, plus invitees who
+      // answered yes below. Held and waiting seats are not attendance.
+      status: "eq.confirmed",
     });
     const registrationResponse = await fetch(
       `${env.SUPABASE_URL}/rest/v1/registrations?${registrationQuery.toString()}`,
@@ -435,10 +437,22 @@ async function handleEventSummary(request: Request, env: Env): Promise<Response>
     );
     if (!registrationResponse.ok) return eventSummaryUnavailable();
     const registrations = (await registrationResponse.json()) as Array<{ seats?: number | null }>;
+    const inviteeQuery = new URLSearchParams({
+      select: "id",
+      event_id: `eq.${event.id}`,
+      response: "eq.attending",
+      revoked_at: "is.null",
+    });
+    const inviteeResponse = await fetch(
+      `${env.SUPABASE_URL}/rest/v1/event_invitation_targets?${inviteeQuery.toString()}`,
+      { headers },
+    );
+    if (!inviteeResponse.ok) return eventSummaryUnavailable();
+    const invitees = (await inviteeResponse.json()) as unknown[];
     registrationCount = registrations.reduce(
       (total, registration) => total + Math.max(1, Number(registration.seats) || 1),
       0,
-    );
+    ) + invitees.length;
   }
 
   return new Response(JSON.stringify({

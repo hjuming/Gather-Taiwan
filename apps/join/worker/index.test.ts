@@ -116,6 +116,9 @@ describe("Worker asset response security headers", () => {
       if (url.pathname.endsWith("/registrations")) {
         return new Response(JSON.stringify([{ seats: 2 }, { seats: 1 }]), { status: 200 });
       }
+      if (url.pathname.endsWith("/event_invitation_targets")) {
+        return new Response(JSON.stringify([{ id: "invitee-1" }, { id: "invitee-2" }]), { status: 200 });
+      }
       return new Response("unexpected", { status: 500 });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -137,13 +140,19 @@ describe("Worker asset response security headers", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       organizerDisplayName: "大稻埕桌邊",
-      registrationCount: 3,
+      // 3 confirmed seats and 2 invitees who answered that they are coming.
+      registrationCount: 5,
       capacity: 20,
       showCapacity: true,
     });
     const registrationUrl = String(fetchMock.mock.calls.find(([input]) => String(input).includes("/registrations?"))?.[0]);
     expect(registrationUrl).toContain("select=seats");
-    expect(registrationUrl).toContain("status=in.%28offered%2Cpending_organizer_confirmation%2Cconfirmed%29");
+    // Attendance counts confirmed seats only: held and waiting seats are not attendance.
+    expect(registrationUrl).toContain("status=eq.confirmed");
+    const inviteeUrl = String(fetchMock.mock.calls.find(([input]) => String(input).includes("/event_invitation_targets?"))?.[0]);
+    expect(inviteeUrl).toContain("response=eq.attending");
+    expect(inviteeUrl).toContain("revoked_at=is.null");
+    expect(inviteeUrl).not.toContain("display_name");
     expect(registrationUrl).not.toContain("display_name");
   });
 

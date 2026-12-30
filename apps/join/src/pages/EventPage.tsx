@@ -68,6 +68,12 @@ export default function EventPage() {
   // The idempotency key of the sign-up in progress; see lib/sign-up.ts.
   const attempt = useRef<SignUpAttempt | null>(null);
   const [unconfirmed, setUnconfirmed] = useState(false);
+  // Whether the sign-up form, the visitor's own registration and their
+  // role have been read. Until they have, the page shows what it knows of
+  // the gathering and offers no action that depends on the rest.
+  const [details, setDetails] = useState<"reading" | "ready" | "failed">("reading");
+  // A sign-up was sent and neither its answer nor the read-back arrived.
+  const [outcomeUnknown, setOutcomeUnknown] = useState(false);
   const [isOrganizerAdmin, setIsOrganizerAdmin] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -85,6 +91,8 @@ export default function EventPage() {
     if (!slug) return;
     const fragmentToken = consumeInviteeTokenFragment(slug);
     const tokenForSlug = fragmentToken ?? getStoredInviteeToken(slug);
+    let eventShown = false;
+    setDetails("reading");
     try {
       const row = await getEventBySlug(slug);
       setPublicSummary(null);
@@ -103,12 +111,14 @@ export default function EventPage() {
             showCapacity: guestEvent.capacity !== null,
           });
           setEvent(guestEvent as unknown as EventRow);
+          setDetails("ready");
           return;
         }
         setEvent("not-found");
         return;
       }
       setEvent(row);
+      eventShown = true;
       if (row) {
         const [eventFields, summary] = await Promise.all([
           getEventFields(row.id),
@@ -121,9 +131,10 @@ export default function EventPage() {
         const reg = await getMyRegistrationForEvent(row.id);
         setMyRegistration(reg);
 
-        const { data: adminCheck } = await supabase.rpc("is_organizer_admin", {
+        const { data: adminCheck, error: adminError } = await supabase.rpc("is_organizer_admin", {
           p_organizer_id: row.organizer_id,
         });
+        if (adminError) throw adminError;
         const isAdmin = Boolean(adminCheck);
         setIsOrganizerAdmin(isAdmin);
         if (isAdmin && row.visibility === "private" && row.invite_only) {
@@ -134,8 +145,12 @@ export default function EventPage() {
           if (hostGuestEvent) setGuestInvitation(hostGuestEvent);
         }
       }
+      setDetails("ready");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "讀取活動失敗");
+      // The gathering itself is on screen: say what is missing there,
+      // next to the retry, instead of a page-level error.
+      if (eventShown) setDetails("failed");
+      else setError(err instanceof Error ? err.message : "讀取活動失敗");
     }
   }, [slug, session]);
 
@@ -272,11 +287,39 @@ export default function EventPage() {
           setUnconfirmed(true);
         }
       } catch {
-        setError("連線中斷，請再按一次。");
+        // Nothing is known: the sign-up may stand. Pressing "sign up"
+        // again is not offered until a read has settled it.
+        setOutcomeUnknown(true);
       }
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Reads the visitor's registration again after an unknown outcome. */
+  async function handleRecheck() {
+    setBusy(true);
+    try {
+      const registration = await getMyRegistrationForEvent((event as EventRow).id);
+      setOutcomeUnknown(false);
+      if (registration) {
+        attempt.current = null;
+        setMyRegistration(registration);
+        setNotice("報名已送出");
+      } else {
+        setUnconfirmed(true);
+      }
+    } catch {
+      setOutcomeUnknown(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** The roster changed: the count under the title is read again. */
+  function refreshSummary() {
+    if (!slug) return;
+    getPublicEventSummary(slug).then(setPublicSummary).catch(() => undefined);
   }
 
   async function handleCancelRegistration() {
@@ -724,7 +767,7 @@ export default function EventPage() {
             <h2>收款說明</h2>
             <div className="event-richtext"><SafeRichText html={event.payment_instructions} /></div>
             {/* 主辦人是這段文字的作者，不該看到「檢舉我自己」。 */}
-            {session && !isOrganizerAdmin && !showReportField && (
+            {details === "ready" && session && !isOrganizerAdmin && !showReportField && (
               <button type="button" className="btn-text" onClick={() => setShowReportField(true)}>
                 檢舉這則收款說明
               </button>
@@ -755,7 +798,19 @@ export default function EventPage() {
             <PrivateEventInlineEditor event={event} onSaved={handleInlineEventSaved} onCancel={() => setShowInlineEditor(false)} />
           )}
 
-          {myRegistration ? (
+          {details === "reading" ? (
+            <p role="status">正在讀取報名狀態</p>
+          ) : details === "failed" ? (
+            <>
+              <div className="banner banner--error" role="alert">報名狀態沒有讀到。</div>
+              <button type="button" className="btn-secondary" onClick={() => load()}>再讀一次</button>
+            </>
+          ) : outcomeUnknown ? (
+            <>
+              <div className="banner banner--error" role="alert">連線中斷，還不知道報名有沒有成立。</div>
+              <button type="button" className="btn-secondary" onClick={handleRecheck} disabled={busy}>{busy ? "查詢中" : "重查"}</button>
+            </>
+          ) : myRegistration ? (
             <div className="stack">
               <span className={`status-pill ${myRegistration.status === "confirmed" ? "status-pill--confirmed" : ""}`}>
                 {REGISTRATION_STATUS_LABEL[myRegistration.status]}
@@ -797,7 +852,7 @@ export default function EventPage() {
                 <InvitationManager eventId={event.id} slug={event.slug} capacity={event.capacity} />
               </>
             )}
-            <RosterManager eventId={event.id} capacity={event.capacity} />
+            <RosterManager eventId={event.id} capacity={event.capacity} onChanged={refreshSummary} />
           </section>
         )}
       </div>

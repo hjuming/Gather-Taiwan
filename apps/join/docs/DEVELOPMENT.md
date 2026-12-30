@@ -196,3 +196,24 @@ bash scripts/verify-seat-race.sh   # 會寫入再刪除，不可對正式庫執�
 `scripts/verify-manual-roster-capacity.mjs` 會在交易內重新套用 `20260815060000`，因此它驗的是
 那一支 migration 當時的行為（無帳號候補直接確認），不是套用 `20261228030000` 之後的最終狀態。
 最終狀態以 `verify-manual-removal-promotion.sql` 與 `verify-manual-seat-lifecycle.sql` 為準。
+
+## 2026-12-30 複驗退修（未套用到雲端）
+
+接在 20261228 的四支之後，再新增兩支 forward-only migration，都只新增或替換函式，不改既有資料：
+
+| 檔案 | 用途 |
+| --- | --- |
+| `20261230010000_event_headcounts_by_pool.sql` | `event_headcounts` 依名額類別與合池時點計算逾期邀請，清理（sweep）前後數字一致 |
+| `20261230020000_manual_add_once.sql` | `organizer_add_manual_participant_once`：同一次代填請求只建一筆；不同請求可同名 |
+
+人數的定義，全站一致：
+
+- **出席（going）**：已確認的席位，加上回覆出席且未撤銷的受邀者。
+- **佔用（held）**：出席，加上邀請中與等主辦確認的保留席。
+- **候補（waitlisted）**：另列，不算出席也不算佔用。
+
+聚會頁標題下、「我發起的聚會」與 Worker 的 `event-summary` 都顯示出席；名單另外列出佔用與候補。
+
+檢查腳本：`scripts/verify-manual-add-once.sql`（13 項）；`verify-manual-removal-promotion.sql` 增加分池與合池前後對照（共 34 項）；`verify-manual-seat-lifecycle.sql` 不再需要 `session_replication_role`（共 30 項）；`verify-seat-race.sh` 只容許預期的拒絕，並涵蓋同一筆代填同時送四次。
+
+瀏覽器測試：`pnpm build && pnpm e2e`，35 則，資料庫為模擬。
