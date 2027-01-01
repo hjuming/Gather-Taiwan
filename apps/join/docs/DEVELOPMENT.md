@@ -217,3 +217,19 @@ bash scripts/verify-seat-race.sh   # 會寫入再刪除，不可對正式庫執�
 檢查腳本：`scripts/verify-manual-add-once.sql`（13 項）；`verify-manual-removal-promotion.sql` 增加分池與合池前後對照（共 34 項）；`verify-manual-seat-lifecycle.sql` 不再需要 `session_replication_role`（共 30 項）；`verify-seat-race.sh` 只容許預期的拒絕，並涵蓋同一筆代填同時送四次。
 
 瀏覽器測試：`pnpm build && pnpm e2e`，35 則，資料庫為模擬。
+
+## 2027-01-01 第三輪退修 R7（未套用到雲端）
+
+再新增三支 forward-only migration，不改既有資料：
+
+| 檔案 | 用途 |
+| --- | --- |
+| `20270101010000_new_gatherings_show_headcount.sql` | `events.roster_show_capacity` 的預設值改為 true，只影響之後新建的聚會 |
+| `20270101020000_invitation_attendance_count.sql` | 邀請頁兩支函式的 `attending_count` 改為出席數（已確認席位加出席受邀者）；滿額判斷仍用佔用數 |
+| `20270101030000_register_counts_every_occupied_seat.sql` | `register_for_event` 在單一名額池時以總佔用數判斷是否額滿 |
+
+建立與編輯頁有「顯示人數」開關，預設開。不限人數的聚會顯示「已有 N 人」。
+
+既有聚會的 `roster_show_capacity` 不會被這些 migration 改動：原本沒有顯示人數的聚會維持不顯示，主辦可到編輯頁自行打開。
+
+檢查腳本：`scripts/verify-attendance-and-capacity.sql`（15 項）。瀏覽器測試共 39 則。

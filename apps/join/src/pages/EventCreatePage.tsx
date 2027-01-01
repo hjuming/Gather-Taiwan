@@ -55,6 +55,7 @@ export default function EventCreatePage() {
   const [hasMinAge, setHasMinAge] = useState(false);
   const [minAge, setMinAge] = useState(18);
   const [inviteOnly, setInviteOnly] = useState(false);
+  const [showHeadcount, setShowHeadcount] = useState(true);
   const [gatheringType, setGatheringType] = useState<string>(DEFAULT_GATHERING_TYPE);
   // null 代表沿用類型預設圖；主辦人自選後才寫入實際路徑。
   const [coverImageUrl, setCoverImageUrl] = useState<string | null>(null);
@@ -209,6 +210,7 @@ export default function EventCreatePage() {
         paymentInstructions: paymentInstructions.trim(),
         minAge: hasMinAge ? minAge : null,
         inviteOnly,
+        showHeadcount,
         gatheringType,
         coverImageUrl: coverFile ? null : coverImageUrl,
       });
@@ -352,6 +354,15 @@ export default function EventCreatePage() {
               onChange={(event) => setInviteOnly(event.target.checked)}
             />
             <label htmlFor="inviteOnly">僅受邀者可報名</label>
+          </div>
+          <div className="check-field">
+            <input
+              id="showHeadcount"
+              type="checkbox"
+              checked={showHeadcount}
+              onChange={(event) => setShowHeadcount(event.target.checked)}
+            />
+            <label htmlFor="showHeadcount">顯示人數</label>
           </div>
           <div className="check-field">
             <input

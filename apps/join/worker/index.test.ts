@@ -356,3 +356,45 @@ describe("Worker asset response security headers", () => {
     expect(await response.json()).toEqual({ error: "not_found" });
   });
 });
+
+describe("event-summary and the host's show-count switch", () => {
+  async function summaryFor(event: { capacity: number | null; roster_show_capacity: boolean }) {
+    const fetchMock = vi.fn().mockImplementation(async (input: string) => {
+      const url = new URL(input);
+      if (url.pathname.endsWith("/events")) {
+        return new Response(JSON.stringify([{ id: "event-id", organizer_id: "organizer-id", ...event }]), { status: 200 });
+      }
+      if (url.pathname.endsWith("/organizers")) return new Response(JSON.stringify([{ display_name: "主辦" }]), { status: 200 });
+      if (url.pathname.endsWith("/registrations")) return new Response(JSON.stringify([{ seats: 1 }, { seats: 1 }]), { status: 200 });
+      if (url.pathname.endsWith("/event_invitation_targets")) return new Response(JSON.stringify([{ id: "invitee-1" }]), { status: 200 });
+      return new Response("unexpected", { status: 500 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await worker.fetch(
+      new Request("https://gather.wedopr.com/app/api/event-summary?slug=any"),
+      {
+        ASSETS: { fetch: async () => new Response("should not serve assets") },
+        SUPABASE_URL: "https://project.supabase.co",
+        SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test",
+        SUPABASE_SERVICE_ROLE_KEY: "service-role-test-key",
+        LINE_CHANNEL_ID: "test-channel-id",
+        LINE_CHANNEL_SECRET: "test-channel-secret",
+        LINE_CALLBACK_URL: "https://gather.wedopr.com/app/line/callback",
+        APP_BASE_URL: "https://gather.wedopr.com/app",
+      },
+    );
+    const asked = fetchMock.mock.calls.map(([input]) => new URL(String(input)).pathname.split("/").pop());
+    return { body: await response.json(), asked };
+  }
+
+  it("counts a gathering without a limit when the host shows the count", async () => {
+    const { body } = await summaryFor({ capacity: null, roster_show_capacity: true });
+    expect(body).toEqual({ organizerDisplayName: "主辦", registrationCount: 3, capacity: null, showCapacity: true });
+  });
+
+  it("gives no count, and reads no registrations, when the host turned it off", async () => {
+    const { body, asked } = await summaryFor({ capacity: 10, roster_show_capacity: false });
+    expect(body).toEqual({ organizerDisplayName: "主辦", registrationCount: null, capacity: 10, showCapacity: false });
+    expect(asked).toEqual(["events", "organizers"]);
+  });
+});

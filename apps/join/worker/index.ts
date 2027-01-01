@@ -421,7 +421,9 @@ async function handleEventSummary(request: Request, env: Env): Promise<Response>
   const organizers = (await organizerResponse.json()) as Array<{ display_name?: string | null }>;
   const organizerDisplayName = organizers[0]?.display_name?.trim() || null;
 
-  const showCapacity = event.roster_show_capacity === true && typeof event.capacity === "number";
+  // The host's "顯示人數" switch. A gathering without a limit still has a
+  // count to show; only the "/ limit" part is missing.
+  const showCapacity = event.roster_show_capacity === true;
   let registrationCount: number | null = null;
   if (showCapacity) {
     const registrationQuery = new URLSearchParams({

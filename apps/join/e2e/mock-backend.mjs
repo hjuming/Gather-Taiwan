@@ -80,6 +80,7 @@ function makeEvent(overrides) {
     cover_image_url: null,
     payment_instructions: null,
     roster_visibility: "organizer_only",
+    // The column's default since 20270101010000; an insert that names it wins.
     roster_show_capacity: true,
     invite_only: false,
     min_age: null,
@@ -170,7 +171,7 @@ export function eventSummary(state, slug) {
   const event = state.events.find((candidate) => candidate.slug === slug && candidate.status === "published" && candidate.visibility !== "private");
   if (!event) return null;
   const organizer = state.organizers.find((candidate) => candidate.id === event.organizer_id);
-  const showCapacity = event.roster_show_capacity === true && typeof event.capacity === "number";
+  const showCapacity = event.roster_show_capacity === true;
   return {
     organizerDisplayName: organizer?.display_name ?? null,
     // Attendance, as the Worker counts it: confirmed seats (the mock has no invitees).
@@ -382,6 +383,16 @@ function rpc(state, name, args, userId) {
           : { status: "offered", offer_expires_at: new Date(Date.now() + 86400000).toISOString() });
       }
       return null;
+    }
+    case "update_event_capacity_settings": {
+      const event = state.events.find((candidate) => candidate.id === args.p_event_id);
+      if (!event || !isAdmin(state, event.organizer_id, userId)) throw new Refusal("42501", "not allowed", 403);
+      Object.assign(event, {
+        capacity: args.p_capacity,
+        invite_reserved_seats: args.p_invite_reserved_seats,
+        invite_pool_deadline: args.p_invite_pool_deadline,
+      });
+      return { event_id: event.id, capacity: event.capacity };
     }
     case "organizer_add_manual_participant_once": {
       // 20261230020000: one entry per request key; a full gathering waits.

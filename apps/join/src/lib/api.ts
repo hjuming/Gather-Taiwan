@@ -420,6 +420,7 @@ export interface CreateEventInput {
   paymentInstructions: string;
   minAge: number | null;
   inviteOnly: boolean;
+  showHeadcount: boolean;
   gatheringType: string;
   coverImageUrl: string | null;
 }
@@ -450,6 +451,7 @@ export async function createEvent(input: CreateEventInput): Promise<EventRow> {
       fee_mode: input.feeMode,
       payment_instructions: input.paymentInstructions || null,
       min_age: input.minAge,
+      roster_show_capacity: input.showHeadcount,
       invite_only: input.inviteOnly,
       gathering_type: input.gatheringType,
       cover_image_url: input.coverImageUrl,
@@ -478,6 +480,8 @@ export interface UpdateEventInput {
   feeMode: EventFeeMode;
   paymentInstructions: string;
   minAge: number | null;
+  /** Left out, the gathering keeps the setting it has. */
+  showHeadcount?: boolean;
   gatheringType: string;
   coverImageUrl: string | null;
 }
@@ -563,6 +567,7 @@ export async function updateEvent(eventId: string, input: UpdateEventInput): Pro
       fee_mode: input.feeMode,
       payment_instructions: input.paymentInstructions || null,
       min_age: input.minAge,
+      roster_show_capacity: input.showHeadcount,
       gathering_type: input.gatheringType,
       cover_image_url: input.coverImageUrl,
     })

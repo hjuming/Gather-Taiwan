@@ -167,6 +167,67 @@ for (const width of WIDTHS) {
     await close();
   });
 
+  test(`R7 a gathering made with the defaults shows its count, limit or no limit (${width}px)`, async () => {
+    const state = createBackend();
+    const { page, close } = await open("/app/events/new", { state, width });
+    assert.equal(await page.getByLabel("顯示人數").isChecked(), true);
+    await page.getByLabel("活動名稱").fill("預設聚會");
+    await page.getByLabel("地點名稱").fill("巷口咖啡");
+    await page.getByRole("button", { name: "建立聚會" }).click();
+    await page.getByRole("heading", { level: 1, name: "預設聚會" }).waitFor();
+    const made = state.events.at(-1);
+    assert.equal(made.roster_show_capacity, true);
+    const count = page.getByLabel("出席人數").first();
+    await count.waitFor();
+    assert.equal((await count.textContent()).replace(/\s/g, ""), `0/${made.capacity}人`);
+
+    // Without a limit there is still a count to show.
+    made.capacity = null;
+    await page.reload();
+    await page.getByRole("heading", { level: 1, name: "預設聚會" }).waitFor();
+    await count.waitFor();
+    assert.equal((await count.textContent()).replace(/\s/g, ""), "已有0人");
+    await close();
+
+    // A visitor sees the same line.
+    const visitor = await open(`/app/e/${made.slug}`, { state, width, user: GUEST });
+    await visitor.page.getByRole("heading", { level: 1, name: "預設聚會" }).waitFor();
+    assert.equal((await visitor.page.getByLabel("出席人數").first().textContent()).replace(/\s/g, ""), "已有0人");
+    await visitor.close();
+  });
+
+  test(`R7 the host can hide the count, and show it again from the edit page (${width}px)`, async () => {
+    const state = createBackend();
+    const { page, close } = await open("/app/events/new", { state, width });
+    await page.getByLabel("活動名稱").fill("不顯示人數");
+    await page.getByLabel("地點名稱").fill("巷口咖啡");
+    await page.getByLabel("顯示人數").uncheck();
+    await page.getByRole("button", { name: "建立聚會" }).click();
+    await page.getByRole("heading", { level: 1, name: "不顯示人數" }).waitFor();
+    const made = state.events.at(-1);
+    assert.equal(made.roster_show_capacity, false);
+    // The page has finished reading (the sign-up section is up) and shows no count under the title.
+    await page.locator("#event-details").waitFor();
+    assert.equal(await page.locator(".event-hero [aria-label='出席人數']").count(), 0);
+    await close();
+
+    const visitor = await open(`/app/e/${made.slug}`, { state, width, user: GUEST });
+    await visitor.page.getByRole("button", { name: "我要報名" }).waitFor();
+    assert.equal(await visitor.page.locator(".event-hero [aria-label='出席人數']").count(), 0);
+    await visitor.close();
+
+    const editor = await open(`/app/e/${made.slug}/edit`, { state, width });
+    const toggle = editor.page.getByLabel("顯示人數");
+    await toggle.waitFor();
+    assert.equal(await toggle.isChecked(), false);
+    await toggle.check();
+    await editor.page.getByRole("button", { name: "儲存修改" }).click();
+    await editor.page.getByRole("heading", { level: 1, name: "不顯示人數" }).waitFor();
+    await editor.page.locator(".event-hero [aria-label='出席人數']").waitFor();
+    assert.equal(made.roster_show_capacity, true);
+    await editor.close();
+  });
+
   test(`R1 attendance, held seats and the waiting list are counted apart, the same everywhere (${width}px)`, async () => {
     const state = createBackend();
     const event = rechao(state);

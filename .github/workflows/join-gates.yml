@@ -99,6 +99,8 @@ jobs:
         run: psql -f scripts/verify-manual-seat-lifecycle.sql
       - name: The same manual add sent again makes one entry
         run: psql -f scripts/verify-manual-add-once.sql
+      - name: Attendance is one number everywhere, and a full gathering stays full
+        run: psql -f scripts/verify-attendance-and-capacity.sql
       - name: Verify seats stay consistent under concurrent sign-ups and cancellations
         run: bash scripts/verify-seat-race.sh
   local-supabase:

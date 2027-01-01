@@ -689,7 +689,9 @@ export default function EventPage() {
           {event.summary && <p>{event.summary}</p>}
           {publicSummary?.showCapacity && publicSummary.registrationCount !== null && (
             <p className="event-register__details" aria-label="出席人數">
-              <strong>{publicSummary.registrationCount} / {publicSummary.capacity}</strong> 人
+              {publicSummary.capacity === null
+                ? <>已有 <strong>{publicSummary.registrationCount}</strong> 人</>
+                : <><strong>{publicSummary.registrationCount} / {publicSummary.capacity}</strong> 人</>}
             </p>
           )}
           <p className="hint">
