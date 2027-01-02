@@ -62,6 +62,8 @@ export default function EventPage() {
   const [event, setEvent] = useState<EventRow | null | "not-found">(null);
   const [guestInvitation, setGuestInvitation] = useState<GuestInvitationEvent | null>(null);
   const [publicSummary, setPublicSummary] = useState<PublicEventSummary | null>(null);
+  // The count under the title could not be read: said, not left blank.
+  const [summaryUnread, setSummaryUnread] = useState(false);
   const [fields, setFields] = useState<EventFieldRow[]>([]);
   const [answers, setAnswers] = useState<Record<string, EventAnswer>>({});
   const [myRegistration, setMyRegistration] = useState<RegistrationRow | null>(null);
@@ -96,6 +98,7 @@ export default function EventPage() {
     try {
       const row = await getEventBySlug(slug);
       setPublicSummary(null);
+      setSummaryUnread(false);
       setFields([]);
       setAnswers({});
       setGuestInvitation(null);
@@ -122,10 +125,11 @@ export default function EventPage() {
       if (row) {
         const [eventFields, summary] = await Promise.all([
           getEventFields(row.id),
-          getPublicEventSummary(row.slug).catch(() => null),
+          getPublicEventSummary(row.slug).catch(() => undefined),
         ]);
         setFields(eventFields);
-        setPublicSummary(summary);
+        setPublicSummary(summary ?? null);
+        setSummaryUnread(summary === undefined);
       }
       if (row && session) {
         const reg = await getMyRegistrationForEvent(row.id);
@@ -319,7 +323,9 @@ export default function EventPage() {
   /** The roster changed: the count under the title is read again. */
   function refreshSummary() {
     if (!slug) return;
-    getPublicEventSummary(slug).then(setPublicSummary).catch(() => undefined);
+    getPublicEventSummary(slug)
+      .then((summary) => { setPublicSummary(summary); setSummaryUnread(false); })
+      .catch(() => setSummaryUnread(true));
   }
 
   async function handleCancelRegistration() {
@@ -692,6 +698,12 @@ export default function EventPage() {
               {publicSummary.capacity === null
                 ? <>已有 <strong>{publicSummary.registrationCount}</strong> 人</>
                 : <><strong>{publicSummary.registrationCount} / {publicSummary.capacity}</strong> 人</>}
+            </p>
+          )}
+          {summaryUnread && (
+            <p className="event-register__details" role="status">
+              人數沒有讀到。{" "}
+              <button type="button" className="btn-secondary" onClick={refreshSummary}>重讀人數</button>
             </p>
           )}
           <p className="hint">

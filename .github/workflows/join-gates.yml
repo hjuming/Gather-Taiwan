@@ -101,6 +101,8 @@ jobs:
         run: psql -f scripts/verify-manual-add-once.sql
       - name: Attendance is one number everywhere, and a full gathering stays full
         run: psql -f scripts/verify-attendance-and-capacity.sql
+      - name: The summary under the title is readable signed out; public gatherings show their count
+        run: psql -f scripts/verify-event-public-summary.sql
       - name: Verify seats stay consistent under concurrent sign-ups and cancellations
         run: bash scripts/verify-seat-race.sh
   local-supabase:

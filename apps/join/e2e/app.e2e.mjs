@@ -33,6 +33,8 @@ async function open(path, { user = HOST, state = createBackend(), width = 390 } 
   page.on("dialog", (dialog) => dialog.accept());
   await installBackend(page, state, { user });
   await page.route("**/app/api/event-summary**", (route) => {
+    // What the Worker answers when its read of the database fails.
+    if (state.summaryDown) return route.fulfill({ status: 502, contentType: "application/json", body: '{"error":"event_summary_unavailable"}' });
     const summary = eventSummary(state, new URL(route.request().url()).searchParams.get("slug"));
     return route.fulfill({ status: summary ? 200 : 404, contentType: "application/json", body: JSON.stringify(summary ?? { error: "not_found" }) });
   });
@@ -164,6 +166,24 @@ for (const width of WIDTHS) {
     await page.waitForURL(/\/app\/e\/event-/);
     await page.getByRole("heading", { level: 1, name: "週三桌遊" }).waitFor();
     assert.equal(state.events.length, before + 1);
+    await close();
+  });
+
+  test(`R8 a count that cannot be read is said so, and can be read again (${width}px)`, async () => {
+    const state = createBackend();
+    state.summaryDown = true;
+    const { page, close } = await open("/app/e/event-rechao", { state, width, user: GUEST });
+    await page.getByRole("heading", { level: 1 }).waitFor();
+    await page.getByText("人數沒有讀到。").waitFor();
+    assert.equal(await page.locator(".event-hero [aria-label='出席人數']").count(), 0);
+    // The rest of the page still works: sign-up does not depend on the count.
+    await page.getByRole("button", { name: "我要報名" }).waitFor();
+    state.summaryDown = false;
+    await page.getByRole("button", { name: "重讀人數" }).click();
+    const count = page.locator(".event-hero [aria-label='出席人數'] strong");
+    await count.waitFor();
+    assert.equal((await count.textContent()).replace(/\s/g, ""), "4/12");
+    assert.equal(await page.getByText("人數沒有讀到。").count(), 0);
     await close();
   });
 

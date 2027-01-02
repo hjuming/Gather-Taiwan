@@ -233,3 +233,14 @@ bash scripts/verify-seat-race.sh   # 會寫入再刪除，不可對正式庫執�
 既有聚會的 `roster_show_capacity` 不會被這些 migration 改動：原本沒有顯示人數的聚會維持不顯示，主辦可到編輯頁自行打開。
 
 檢查腳本：`scripts/verify-attendance-and-capacity.sql`（15 項）。瀏覽器測試共 39 則。
+
+## 2027-01-02 第四輪退修 R8（未套用到雲端）
+
+| 檔案 | 用途 |
+| --- | --- |
+| `20270102010000_public_gatherings_show_headcount.sql` | 資料 migration：既有 `visibility = 'public'` 的聚會打開顯示人數（業主 2027-01-01 裁定）。只有一句 update，重跑 0 筆。**必須在新畫面部署前套用** |
+| `20270102020000_event_public_summary.sql` | `event_public_summary(slug)`：`/app/api/event-summary` 回傳的四個值，匿名可呼叫 |
+
+`/app/api/event-summary` 不再使用 service role key：Worker 以 publishable key（只放 `apikey`）呼叫上面的函式。不存在、私密或未發布的代號回 404；主辦關閉人數時不回人數；資料庫讀取失敗回 502，聚會頁會顯示「人數沒有讀到」與「重讀人數」。
+
+檢查腳本：`scripts/verify-event-public-summary.sql`（17 項，以匿名身分讀取，並直接執行資料 migration 檔兩次）。

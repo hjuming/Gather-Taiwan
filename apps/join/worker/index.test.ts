@@ -99,63 +99,6 @@ describe("Worker asset response security headers", () => {
     );
   });
 
-  it("returns organizer name and an aggregate count without exposing the roster", async () => {
-    const fetchMock = vi.fn().mockImplementation(async (input: string) => {
-      const url = new URL(input);
-      if (url.pathname.endsWith("/events")) {
-        return new Response(JSON.stringify([{
-          id: "event-id",
-          organizer_id: "organizer-id",
-          capacity: 20,
-          roster_show_capacity: true,
-        }]), { status: 200 });
-      }
-      if (url.pathname.endsWith("/organizers")) {
-        return new Response(JSON.stringify([{ display_name: "大稻埕桌邊" }]), { status: 200 });
-      }
-      if (url.pathname.endsWith("/registrations")) {
-        return new Response(JSON.stringify([{ seats: 2 }, { seats: 1 }]), { status: 200 });
-      }
-      if (url.pathname.endsWith("/event_invitation_targets")) {
-        return new Response(JSON.stringify([{ id: "invitee-1" }, { id: "invitee-2" }]), { status: 200 });
-      }
-      return new Response("unexpected", { status: 500 });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    const response = await worker.fetch(
-      new Request("https://gather.wedopr.com/app/api/event-summary?slug=demo-harbor-dinner"),
-      {
-        ASSETS: { fetch: async () => new Response("should not serve assets") },
-        SUPABASE_URL: "https://project.supabase.co",
-        SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test",
-        SUPABASE_SERVICE_ROLE_KEY: "service-role-test-key",
-        LINE_CHANNEL_ID: "test-channel-id",
-        LINE_CHANNEL_SECRET: "test-channel-secret",
-        LINE_CALLBACK_URL: "https://gather.wedopr.com/app/line/callback",
-        APP_BASE_URL: "https://gather.wedopr.com/app",
-      },
-    );
-
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
-      organizerDisplayName: "大稻埕桌邊",
-      // 3 confirmed seats and 2 invitees who answered that they are coming.
-      registrationCount: 5,
-      capacity: 20,
-      showCapacity: true,
-    });
-    const registrationUrl = String(fetchMock.mock.calls.find(([input]) => String(input).includes("/registrations?"))?.[0]);
-    expect(registrationUrl).toContain("select=seats");
-    // Attendance counts confirmed seats only: held and waiting seats are not attendance.
-    expect(registrationUrl).toContain("status=eq.confirmed");
-    const inviteeUrl = String(fetchMock.mock.calls.find(([input]) => String(input).includes("/event_invitation_targets?"))?.[0]);
-    expect(inviteeUrl).toContain("response=eq.attending");
-    expect(inviteeUrl).toContain("revoked_at=is.null");
-    expect(inviteeUrl).not.toContain("display_name");
-    expect(registrationUrl).not.toContain("display_name");
-  });
-
   it("does not accept writes on the public map endpoint", async () => {
     const response = await worker.fetch(
       new Request("https://gather.wedopr.com/app/api/public-events", { method: "POST" }),
@@ -357,44 +300,70 @@ describe("Worker asset response security headers", () => {
   });
 });
 
-describe("event-summary and the host's show-count switch", () => {
-  async function summaryFor(event: { capacity: number | null; roster_show_capacity: boolean }) {
-    const fetchMock = vi.fn().mockImplementation(async (input: string) => {
-      const url = new URL(input);
-      if (url.pathname.endsWith("/events")) {
-        return new Response(JSON.stringify([{ id: "event-id", organizer_id: "organizer-id", ...event }]), { status: 200 });
-      }
-      if (url.pathname.endsWith("/organizers")) return new Response(JSON.stringify([{ display_name: "主辦" }]), { status: 200 });
-      if (url.pathname.endsWith("/registrations")) return new Response(JSON.stringify([{ seats: 1 }, { seats: 1 }]), { status: 200 });
-      if (url.pathname.endsWith("/event_invitation_targets")) return new Response(JSON.stringify([{ id: "invitee-1" }]), { status: 200 });
-      return new Response("unexpected", { status: 500 });
-    });
+describe("event-summary", () => {
+  const ENV = {
+    ASSETS: { fetch: async () => new Response("should not serve assets") },
+    SUPABASE_URL: "https://project.supabase.co",
+    SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test",
+    SUPABASE_SERVICE_ROLE_KEY: "service-role-test-key",
+    LINE_CHANNEL_ID: "test-channel-id",
+    LINE_CHANNEL_SECRET: "test-channel-secret",
+    LINE_CALLBACK_URL: "https://gather.wedopr.com/app/line/callback",
+    APP_BASE_URL: "https://gather.wedopr.com/app",
+  };
+
+  /** Asks the endpoint, with the database answering `answer` (or failing with `status`). */
+  async function ask(answer: unknown, status = 200) {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify(answer), { status }));
     vi.stubGlobal("fetch", fetchMock);
-    const response = await worker.fetch(
-      new Request("https://gather.wedopr.com/app/api/event-summary?slug=any"),
-      {
-        ASSETS: { fetch: async () => new Response("should not serve assets") },
-        SUPABASE_URL: "https://project.supabase.co",
-        SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test",
-        SUPABASE_SERVICE_ROLE_KEY: "service-role-test-key",
-        LINE_CHANNEL_ID: "test-channel-id",
-        LINE_CHANNEL_SECRET: "test-channel-secret",
-        LINE_CALLBACK_URL: "https://gather.wedopr.com/app/line/callback",
-        APP_BASE_URL: "https://gather.wedopr.com/app",
-      },
-    );
-    const asked = fetchMock.mock.calls.map(([input]) => new URL(String(input)).pathname.split("/").pop());
-    return { body: await response.json(), asked };
+    const response = await worker.fetch(new Request("https://gather.wedopr.com/app/api/event-summary?slug=demo-harbor-dinner"), ENV);
+    return { response, body: await response.json(), calls: fetchMock.mock.calls as Array<[string, RequestInit]> };
   }
 
+  it("returns organizer name and an aggregate count without exposing the roster", async () => {
+    const { response, body, calls } = await ask({ organizer_display_name: "大稻埕桌邊", capacity: 20, show_capacity: true, going: 5 });
+    expect(response.status).toBe(200);
+    expect(body).toEqual({ organizerDisplayName: "大稻埕桌邊", registrationCount: 5, capacity: 20, showCapacity: true });
+    // One call, to the one function that answers only these four values.
+    expect(calls).toHaveLength(1);
+    expect(calls[0][0]).toBe("https://project.supabase.co/rest/v1/rpc/event_public_summary");
+    expect(calls[0][1].body).toBe('{"p_slug":"demo-harbor-dinner"}');
+  });
+
+  it("uses the publishable key as apikey, and sends no secret key and no Bearer token", async () => {
+    const { calls } = await ask({ organizer_display_name: "主辦", capacity: null, show_capacity: true, going: 0 });
+    const headers = new Headers(calls[0][1].headers);
+    expect(headers.get("apikey")).toBe("sb_publishable_test");
+    expect(headers.has("authorization")).toBe(false);
+    expect(JSON.stringify(calls)).not.toContain("service-role-test-key");
+  });
+
+  it("answers 404 for a slug the database does not know", async () => {
+    const { response, body } = await ask(null);
+    expect(response.status).toBe(404);
+    expect(body).toEqual({ error: "not_found" });
+  });
+
   it("counts a gathering without a limit when the host shows the count", async () => {
-    const { body } = await summaryFor({ capacity: null, roster_show_capacity: true });
+    const { body } = await ask({ organizer_display_name: "主辦", capacity: null, show_capacity: true, going: 3 });
     expect(body).toEqual({ organizerDisplayName: "主辦", registrationCount: 3, capacity: null, showCapacity: true });
   });
 
-  it("gives no count, and reads no registrations, when the host turned it off", async () => {
-    const { body, asked } = await summaryFor({ capacity: 10, roster_show_capacity: false });
+  it("gives no count when the host turned it off, even if one is sent", async () => {
+    const { body } = await ask({ organizer_display_name: "主辦", capacity: 10, show_capacity: false, going: 7 });
     expect(body).toEqual({ organizerDisplayName: "主辦", registrationCount: null, capacity: 10, showCapacity: false });
-    expect(asked).toEqual(["events", "organizers"]);
+  });
+
+  it("says it could not read, rather than guessing, when the database refuses", async () => {
+    for (const status of [401, 403, 404, 500]) {
+      const { response, body } = await ask({ code: "42501", message: "permission denied" }, status);
+      expect(response.status).toBe(502);
+      expect(body).toEqual({ error: "event_summary_unavailable" });
+    }
+  });
+
+  it("treats a shown count that did not arrive as a failed read, not as zero", async () => {
+    const { response } = await ask({ organizer_display_name: "主辦", capacity: 10, show_capacity: true, going: null });
+    expect(response.status).toBe(502);
   });
 });

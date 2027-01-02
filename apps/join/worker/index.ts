@@ -375,92 +375,44 @@ async function handleEventSummary(request: Request, env: Env): Promise<Response>
     });
   }
 
-  if (!env.SUPABASE_SERVICE_ROLE_KEY) {
-    return new Response(JSON.stringify({ error: "event_summary_unavailable" }), {
-      status: 503,
-      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
-    });
-  }
-
-  const headers = {
-    apikey: env.SUPABASE_SERVICE_ROLE_KEY,
-    Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
-    Accept: "application/json",
-  };
-  const eventQuery = new URLSearchParams({
-    select: "id,organizer_id,capacity,roster_show_capacity",
-    slug: `eq.${slug}`,
-    status: "eq.published",
-    visibility: "in.(public,unlisted)",
-    limit: "1",
+  // One narrow database function, callable by anyone, answers everything
+  // this endpoint returns. It is called with the publishable key: no secret
+  // key is involved, and the key is sent as apikey only.
+  const response = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/event_public_summary`, {
+    method: "POST",
+    headers: {
+      apikey: env.SUPABASE_PUBLISHABLE_KEY ?? FALLBACK_PUBLISHABLE_KEY,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({ p_slug: slug }),
   });
-  const eventResponse = await fetch(`${env.SUPABASE_URL}/rest/v1/events?${eventQuery.toString()}`, { headers });
-  if (!eventResponse.ok) return eventSummaryUnavailable();
+  if (!response.ok) return eventSummaryUnavailable();
 
-  const events = (await eventResponse.json()) as Array<{
-    id?: string;
-    organizer_id?: string;
+  const summary = (await response.json()) as {
+    organizer_display_name?: string | null;
     capacity?: number | null;
-    roster_show_capacity?: boolean;
-  }>;
-  const event = events[0];
-  if (!event?.id || !event.organizer_id) {
+    show_capacity?: boolean;
+    going?: number | null;
+  } | null;
+  if (!summary) {
     return new Response(JSON.stringify({ error: "not_found" }), {
       status: 404,
       headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
     });
   }
 
-  const organizerQuery = new URLSearchParams({
-    select: "display_name",
-    id: `eq.${event.organizer_id}`,
-    limit: "1",
-  });
-  const organizerResponse = await fetch(`${env.SUPABASE_URL}/rest/v1/organizers?${organizerQuery.toString()}`, { headers });
-  if (!organizerResponse.ok) return eventSummaryUnavailable();
-  const organizers = (await organizerResponse.json()) as Array<{ display_name?: string | null }>;
-  const organizerDisplayName = organizers[0]?.display_name?.trim() || null;
-
   // The host's "顯示人數" switch. A gathering without a limit still has a
   // count to show; only the "/ limit" part is missing.
-  const showCapacity = event.roster_show_capacity === true;
-  let registrationCount: number | null = null;
-  if (showCapacity) {
-    const registrationQuery = new URLSearchParams({
-      select: "seats",
-      event_id: `eq.${event.id}`,
-      // Attendance is who is coming: confirmed seats, plus invitees who
-      // answered yes below. Held and waiting seats are not attendance.
-      status: "eq.confirmed",
-    });
-    const registrationResponse = await fetch(
-      `${env.SUPABASE_URL}/rest/v1/registrations?${registrationQuery.toString()}`,
-      { headers },
-    );
-    if (!registrationResponse.ok) return eventSummaryUnavailable();
-    const registrations = (await registrationResponse.json()) as Array<{ seats?: number | null }>;
-    const inviteeQuery = new URLSearchParams({
-      select: "id",
-      event_id: `eq.${event.id}`,
-      response: "eq.attending",
-      revoked_at: "is.null",
-    });
-    const inviteeResponse = await fetch(
-      `${env.SUPABASE_URL}/rest/v1/event_invitation_targets?${inviteeQuery.toString()}`,
-      { headers },
-    );
-    if (!inviteeResponse.ok) return eventSummaryUnavailable();
-    const invitees = (await inviteeResponse.json()) as unknown[];
-    registrationCount = registrations.reduce(
-      (total, registration) => total + Math.max(1, Number(registration.seats) || 1),
-      0,
-    ) + invitees.length;
-  }
+  const showCapacity = summary.show_capacity === true;
+  // A count is promised whenever it is shown: an answer without one is a
+  // failed read, not a gathering with nobody coming.
+  if (showCapacity && typeof summary.going !== "number") return eventSummaryUnavailable();
 
   return new Response(JSON.stringify({
-    organizerDisplayName,
-    registrationCount,
-    capacity: typeof event.capacity === "number" ? event.capacity : null,
+    organizerDisplayName: summary.organizer_display_name?.trim() || null,
+    registrationCount: showCapacity ? summary.going : null,
+    capacity: typeof summary.capacity === "number" ? summary.capacity : null,
     showCapacity,
   }), {
     headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
