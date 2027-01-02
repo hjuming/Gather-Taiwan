@@ -46,6 +46,7 @@ export default function EventEditPage() {
   const [feeAmountInput, setFeeAmountInput] = useState("0");
   const [paymentInstructions, setPaymentInstructions] = useState("");
   const [hasMinAge, setHasMinAge] = useState(false);
+  const [showHeadcount, setShowHeadcount] = useState(true);
   const [minAge, setMinAge] = useState(18);
   const [gatheringType, setGatheringType] = useState<string>(DEFAULT_GATHERING_TYPE);
   const [coverImageUrl, setCoverImageUrl] = useState<string | null>(null);
@@ -103,6 +104,7 @@ export default function EventEditPage() {
         setFeeMode(row.fee_mode ?? (Number(row.fee_amount) > 0 ? "fixed" : /現場|分攤/.test(row.payment_instructions ?? "") ? "on_site_split" : "free"));
         setPaymentInstructions(row.payment_instructions ?? "");
         setHasMinAge(row.min_age !== null);
+        setShowHeadcount(row.roster_show_capacity);
         if (row.min_age !== null) setMinAge(row.min_age);
         setGatheringType(row.gathering_type ?? DEFAULT_GATHERING_TYPE);
         setCoverImageUrl(row.cover_image_url);
@@ -202,6 +204,7 @@ export default function EventEditPage() {
         feeMode,
         paymentInstructions: paymentInstructions.trim(),
         minAge: hasMinAge ? minAge : null,
+        showHeadcount,
         gatheringType,
         coverImageUrl: nextCoverImageUrl,
       });
@@ -223,7 +226,6 @@ export default function EventEditPage() {
     <div className="page page--wide create-page">
       <div className="create-header">
         <div>
-          <p className="eyebrow">編輯聚會</p>
           <h1>{event.title}</h1>
           <p className="hint">時區固定為 {TAIPEI}。</p>
         </div>
@@ -295,6 +297,10 @@ export default function EventEditPage() {
               <input id="edit-capacity" type="number" min={1} value={capacity} onChange={(e) => setCapacity(Number(e.target.value))} />
             </div>
           )}
+          <div className="check-field">
+            <input id="edit-showHeadcount" type="checkbox" checked={showHeadcount} onChange={(e) => setShowHeadcount(e.target.checked)} />
+            <label htmlFor="edit-showHeadcount">顯示人數</label>
+          </div>
           <div className="check-field">
             <input id="edit-hasMinAge" type="checkbox" checked={hasMinAge} onChange={(e) => setHasMinAge(e.target.checked)} />
             <label htmlFor="edit-hasMinAge">設定年齡限制</label>

@@ -199,19 +199,12 @@ export default function AuthPage() {
 
   return (
     <div className="page">
-      <p className="eyebrow">來聚一場</p>
-      <h1>開始報名</h1>
+      <h1>登入</h1>
       {eventSlug && (
         <p className="auth-event-context">
           你正在報名：<strong>{eventTitle ?? "這場活動"}</strong>
         </p>
       )}
-      <p className="auth-intro">
-        可以用 LINE 登入、email 驗證碼，或已設定密碼的 email 登入。
-      </p>
-      <p className="hint auth-login-hint">
-        第一次用 LINE 登入後，請到「設定登入密碼」查看目前登入 email；綁定並確認自己的 email 後，之後就能用它搭配密碼登入。
-      </p>
 
       {lineError && (
         <div className="banner banner--error" role="alert">
@@ -225,11 +218,9 @@ export default function AuthPage() {
       )}
 
       <form
-        className="card"
         method="post"
         action="/app/auth/line/authorize"
         onSubmit={handleLineLogin}
-        style={{ marginBottom: 20 }}
       >
         <input type="hidden" name="redirect" value={redirectTo} />
         <button
@@ -241,7 +232,6 @@ export default function AuthPage() {
         </button>
       </form>
 
-      <p style={{ color: "var(--muted)", fontSize: "0.9rem" }}>或使用 email 登入：</p>
 
       {authMethod === "password" ? (
         <form className="stack card" onSubmit={handlePasswordLogin}>
@@ -279,7 +269,7 @@ export default function AuthPage() {
           </div>
           <div className="actions">
             <button type="submit" className="btn-primary auth-action" disabled={busy}>
-              {busy ? "登入中…" : "使用 email 與密碼登入"}
+              {busy ? "登入中" : "用密碼登入"}
             </button>
             <button type="button" className="btn-text" onClick={() => {
               setAuthMethod("email");
@@ -303,13 +293,12 @@ export default function AuthPage() {
             />
           </div>
           <div className="field">
-            <label htmlFor="displayName">顯示名稱</label>
+            <label htmlFor="displayName">名字（其他參加者會看到）</label>
             <input
               id="displayName"
               type="text"
               value={displayName}
               onChange={(event) => setDisplayName(event.target.value)}
-              placeholder="其他參加者會看到的名字"
               required
             />
           </div>
@@ -321,16 +310,13 @@ export default function AuthPage() {
               setAuthMethod("password");
               setError(null);
             }}>
-              已設定密碼？改用 email 與密碼登入
+              改用密碼
             </button>
           </div>
         </form>
       ) : (
         <form className="stack card" onSubmit={handleVerifyCode}>
-          <p className="hint" style={{ color: "var(--muted)" }}>
-            驗證信已寄到 <strong style={{ color: "var(--fg)" }}>{email}</strong>
-            。信裡如果沒看到 6 碼數字，直接點信裡的連結也可以登入。
-          </p>
+          <p className="hint">驗證信已寄到 <strong>{email}</strong>，也可以直接點信裡的連結。</p>
           <div className="field">
             <label htmlFor="code">6 碼驗證碼</label>
             <input
@@ -354,15 +340,12 @@ export default function AuthPage() {
               setAuthMethod("password");
               setError(null);
             }}>
-              已設定密碼？改用 email 與密碼登入
+              改用密碼
             </button>
           </div>
         </form>
       )}
 
-      <p className="auth-privacy-note">
-        我們只使用必要的登入與報名資料來處理報名、通知與取消，不會公開你的 email。
-      </p>
       <p className="auth-consent">
         繼續即代表你同意
         <a href="/terms/" className="legal-link">服務條款</a>

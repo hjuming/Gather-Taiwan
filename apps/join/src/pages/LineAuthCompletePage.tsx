@@ -42,17 +42,14 @@ export default function LineAuthCompletePage() {
 
   return (
     <div className="page">
-      <p className="eyebrow">來聚一場</p>
-      <h1>登入中…</h1>
+      <h1>登入中</h1>
       {error ? (
-        <div className="banner banner--error">
-          {error}
-          <div style={{ marginTop: 12 }}>
-            <a href="/app/auth">回登入頁</a>
-          </div>
-        </div>
+        <>
+          <div className="banner banner--error" role="alert">{error}</div>
+          <a href="/app/auth">回登入頁</a>
+        </>
       ) : (
-        <p style={{ color: "var(--muted)" }}>正在完成 LINE 登入，請稍候…</p>
+        <p className="hint" role="status">正在完成 LINE 登入</p>
       )}
     </div>
   );

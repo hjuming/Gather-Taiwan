@@ -22,7 +22,7 @@ export function getEmailJsConfig(env) {
 }
 
 export function cleanText(value, fallback = "") {
-  return typeof value === "string" ? value.trim().slice(0, MAX_TEXT_LENGTH) || fallback : fallback;
+  return typeof value === "string" ? value.trim() || fallback : fallback;
 }
 
 export function isValidEmail(value) {
@@ -36,6 +36,12 @@ export function buildGatherTaiwanContactEmail(body) {
   const role = cleanText(body.role, "尚未選擇");
   const page = cleanText(body.page, "Gather Taiwan");
   const message = cleanText(body.message);
+
+  // Refuse rather than cut: a message shortened without a word reads as
+  // complete to whoever receives it.
+  if ([name, email, phone, role, page, message].some((text) => text.length > MAX_TEXT_LENGTH)) {
+    return { error: `每個欄位請在 ${MAX_TEXT_LENGTH} 字以內。`, status: 400 };
+  }
 
   if (!email || !isValidEmail(email)) {
     return { error: "請留下有效的 Email，方便我們回覆。", status: 400 };

@@ -66,7 +66,6 @@ export default function TopNav() {
           className={`top-nav-menu${menuOpen ? " is-open" : ""}`}
           aria-hidden={!menuOpen}
         >
-          <p className="top-nav-menu__eyebrow">來聚一場</p>
           <a href="/" onClick={closeMenu}>
             回到聚場台灣
           </a>
@@ -103,7 +102,6 @@ export default function TopNav() {
           <a href="/contact/" onClick={closeMenu}>
             聯絡我們
           </a>
-          <p className="drawer-note">從一張桌開始，走進台灣人熟悉的味道、城市與相聚故事。</p>
         </div>
       </div>
     </nav>

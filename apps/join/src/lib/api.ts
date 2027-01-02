@@ -249,6 +249,27 @@ export async function organizerAddManualParticipant(
   return data as string;
 }
 
+/**
+ * The same add, sent again with the same key, returns the entry it made
+ * instead of making another. See 20261230020000_manual_add_once.sql.
+ */
+export async function organizerAddManualParticipantOnce(
+  eventId: string,
+  displayName: string,
+  contact: string,
+  idempotencyKey: string,
+): Promise<string> {
+  const { data, error } = await supabase.rpc("organizer_add_manual_participant_once", {
+    p_event_id: eventId,
+    p_display_name: displayName,
+    p_contact: contact || null,
+    p_status: "confirmed",
+    p_idempotency_key: idempotencyKey,
+  });
+  if (error) throw error;
+  return data as string;
+}
+
 export async function organizerEditManualParticipant(
   registrationId: string,
   updates: { displayName?: string; contact?: string; status?: RegistrationStatus },
@@ -264,6 +285,18 @@ export async function organizerEditManualParticipant(
 
 export async function organizerRemoveManualParticipant(registrationId: string): Promise<void> {
   const { error } = await supabase.rpc("organizer_remove_manual_participant", {
+    p_registration_id: registrationId,
+  });
+  if (error) throw error;
+}
+
+/**
+ * Gives up a seat held for a host-added entry. Refused (55000) when the
+ * entry is no longer awaiting confirmation, so a page that is behind
+ * cannot remove a guest who was confirmed in the meantime.
+ */
+export async function organizerReleaseManualHold(registrationId: string): Promise<void> {
+  const { error } = await supabase.rpc("organizer_release_manual_hold", {
     p_registration_id: registrationId,
   });
   if (error) throw error;
@@ -296,13 +329,40 @@ export async function getMyHostedEvents(): Promise<EventRow[]> {
   return (data as unknown as EventRow[]) ?? [];
 }
 
+export interface Headcount {
+  going: number;
+  waitlisted: number;
+  held: number;
+}
+
+/**
+ * Attendance totals per event id, for gatherings the caller hosts or whose
+ * host shows the numbers. An id missing from the result means "not known",
+ * which is not the same as zero.
+ */
+export async function getHeadcounts(eventIds: string[]): Promise<Map<string, Headcount>> {
+  const counts = new Map<string, Headcount>();
+  if (eventIds.length === 0) return counts;
+  const { data, error } = await supabase.rpc("event_headcounts", { p_event_ids: eventIds.slice(0, 100) });
+  if (error) throw error;
+  for (const row of (data as ({ event_id: string } & Headcount)[]) ?? []) {
+    counts.set(row.event_id, { going: row.going, waitlisted: row.waitlisted, held: row.held });
+  }
+  return counts;
+}
+
+/**
+ * `idempotencyKey` must stay the same when the same answers are sent again
+ * after a lost answer; see lib/sign-up.ts.
+ */
 export async function registerForEvent(
   eventId: string,
   answers: Record<string, unknown> = {},
+  idempotencyKey: string = randomIdempotencyKey(),
 ): Promise<string> {
   const { data, error } = await supabase.rpc("register_for_event", {
     p_event_id: eventId,
-    p_idempotency_key: randomIdempotencyKey(),
+    p_idempotency_key: idempotencyKey,
     p_answers: answers,
   });
   if (error) throw error;
@@ -360,6 +420,7 @@ export interface CreateEventInput {
   paymentInstructions: string;
   minAge: number | null;
   inviteOnly: boolean;
+  showHeadcount: boolean;
   gatheringType: string;
   coverImageUrl: string | null;
 }
@@ -390,6 +451,7 @@ export async function createEvent(input: CreateEventInput): Promise<EventRow> {
       fee_mode: input.feeMode,
       payment_instructions: input.paymentInstructions || null,
       min_age: input.minAge,
+      roster_show_capacity: input.showHeadcount,
       invite_only: input.inviteOnly,
       gathering_type: input.gatheringType,
       cover_image_url: input.coverImageUrl,
@@ -418,6 +480,8 @@ export interface UpdateEventInput {
   feeMode: EventFeeMode;
   paymentInstructions: string;
   minAge: number | null;
+  /** Left out, the gathering keeps the setting it has. */
+  showHeadcount?: boolean;
   gatheringType: string;
   coverImageUrl: string | null;
 }
@@ -503,6 +567,7 @@ export async function updateEvent(eventId: string, input: UpdateEventInput): Pro
       fee_mode: input.feeMode,
       payment_instructions: input.paymentInstructions || null,
       min_age: input.minAge,
+      roster_show_capacity: input.showHeadcount,
       gathering_type: input.gatheringType,
       cover_image_url: input.coverImageUrl,
     })

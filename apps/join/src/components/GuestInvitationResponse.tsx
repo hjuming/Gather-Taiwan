@@ -47,7 +47,6 @@ export default function GuestInvitationResponse({
   return (
     <div className="guest-invitation-response">
       <div className="guest-invitation-response__intro">
-        <p className="section-kicker">回覆邀請</p>
         <h2>你會來嗎？</h2>
         <p>{event.guest_display_name ? `嗨，${event.guest_display_name}。` : "請使用主辦人提供的個人邀請連結。"}</p>
       </div>

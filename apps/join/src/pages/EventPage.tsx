@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { classifySignUpFailure, signUpAttempt, SIGN_UP_UNCONFIRMED, type SignUpAttempt } from "../lib/sign-up";
+import { useNavigate, useParams } from "react-router-dom";
 import {
   cancelEvent,
   cancelRegistration,
@@ -61,9 +62,20 @@ export default function EventPage() {
   const [event, setEvent] = useState<EventRow | null | "not-found">(null);
   const [guestInvitation, setGuestInvitation] = useState<GuestInvitationEvent | null>(null);
   const [publicSummary, setPublicSummary] = useState<PublicEventSummary | null>(null);
+  // The count under the title could not be read: said, not left blank.
+  const [summaryUnread, setSummaryUnread] = useState(false);
   const [fields, setFields] = useState<EventFieldRow[]>([]);
   const [answers, setAnswers] = useState<Record<string, EventAnswer>>({});
   const [myRegistration, setMyRegistration] = useState<RegistrationRow | null>(null);
+  // The idempotency key of the sign-up in progress; see lib/sign-up.ts.
+  const attempt = useRef<SignUpAttempt | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  // Whether the sign-up form, the visitor's own registration and their
+  // role have been read. Until they have, the page shows what it knows of
+  // the gathering and offers no action that depends on the rest.
+  const [details, setDetails] = useState<"reading" | "ready" | "failed">("reading");
+  // A sign-up was sent and neither its answer nor the read-back arrived.
+  const [outcomeUnknown, setOutcomeUnknown] = useState(false);
   const [isOrganizerAdmin, setIsOrganizerAdmin] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -81,9 +93,12 @@ export default function EventPage() {
     if (!slug) return;
     const fragmentToken = consumeInviteeTokenFragment(slug);
     const tokenForSlug = fragmentToken ?? getStoredInviteeToken(slug);
+    let eventShown = false;
+    setDetails("reading");
     try {
       const row = await getEventBySlug(slug);
       setPublicSummary(null);
+      setSummaryUnread(false);
       setFields([]);
       setAnswers({});
       setGuestInvitation(null);
@@ -99,27 +114,31 @@ export default function EventPage() {
             showCapacity: guestEvent.capacity !== null,
           });
           setEvent(guestEvent as unknown as EventRow);
+          setDetails("ready");
           return;
         }
         setEvent("not-found");
         return;
       }
       setEvent(row);
+      eventShown = true;
       if (row) {
         const [eventFields, summary] = await Promise.all([
           getEventFields(row.id),
-          getPublicEventSummary(row.slug).catch(() => null),
+          getPublicEventSummary(row.slug).catch(() => undefined),
         ]);
         setFields(eventFields);
-        setPublicSummary(summary);
+        setPublicSummary(summary ?? null);
+        setSummaryUnread(summary === undefined);
       }
       if (row && session) {
         const reg = await getMyRegistrationForEvent(row.id);
         setMyRegistration(reg);
 
-        const { data: adminCheck } = await supabase.rpc("is_organizer_admin", {
+        const { data: adminCheck, error: adminError } = await supabase.rpc("is_organizer_admin", {
           p_organizer_id: row.organizer_id,
         });
+        if (adminError) throw adminError;
         const isAdmin = Boolean(adminCheck);
         setIsOrganizerAdmin(isAdmin);
         if (isAdmin && row.visibility === "private" && row.invite_only) {
@@ -130,24 +149,53 @@ export default function EventPage() {
           if (hostGuestEvent) setGuestInvitation(hostGuestEvent);
         }
       }
+      setDetails("ready");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "讀取活動失敗");
+      // The gathering itself is on screen: say what is missing there,
+      // next to the retry, instead of a page-level error.
+      if (eventShown) setDetails("failed");
+      else setError(err instanceof Error ? err.message : "讀取活動失敗");
     }
   }, [slug, session]);
 
+  // Reading before the session is known would read twice, once signed out
+  // and once signed in, and the slower answer would win.
   useEffect(() => {
-    load();
-  }, [load]);
+    if (!sessionLoading) load();
+  }, [load, sessionLoading]);
 
-  if (sessionLoading || event === null) return null;
+  // Once a registration has been seen the question is settled, also for
+  // the form that comes back after cancelling it.
+  useEffect(() => {
+    if (myRegistration) {
+      setUnconfirmed(false);
+      attempt.current = null;
+    }
+  }, [myRegistration]);
+
+  // Until the gathering has been read there is nothing true to show about
+  // it: no count, no sign-up button. A read that failed says so and can be
+  // tried again, rather than leaving a blank page.
+  if (sessionLoading || event === null) {
+    return (
+      <div className="page">
+        {error ? (
+          <>
+            <div className="banner banner--error" role="alert">沒有讀到聚會：{error}</div>
+            <button type="button" className="btn-secondary" onClick={() => { setError(null); load(); }}>再讀一次</button>
+          </>
+        ) : (
+          <p role="status">正在讀取聚會</p>
+        )}
+      </div>
+    );
+  }
 
   if (event === "not-found") {
     return (
       <div className="page">
         <h1>找不到這個活動</h1>
-        <p style={{ color: "var(--muted)" }}>
-          連結可能失效、活動是私密的、或需要密碼才能查看。
-        </p>
+        <p className="hint">連結可能失效、活動是私密的，或需要密碼。</p>
         <div className="stack card">
           <div className="field">
             <label htmlFor="password">輸入活動密碼</label>
@@ -213,16 +261,71 @@ export default function EventPage() {
       return;
     }
     setError(null);
+    setUnconfirmed(false);
     setBusy(true);
+    const eventId = (event as EventRow).id;
+    attempt.current = signUpAttempt(attempt.current, answers, () => crypto.randomUUID());
     try {
-      await registerForEvent((event as EventRow).id, answers);
+      await registerForEvent(eventId, answers, attempt.current.key);
+      attempt.current = null;
       setNotice("報名已送出");
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "報名失敗");
+      const failure = classifySignUpFailure(err);
+      if (failure.kind === "refused") {
+        attempt.current = null;
+        setError(failure.message);
+        return;
+      }
+      // Already recorded, or no answer came back: what is true is whatever
+      // the registration read says once it has finished. Only then, and
+      // only when it found nothing, is the visitor asked to press again
+      // (the same key goes out, so it cannot register twice).
+      try {
+        const registration = await getMyRegistrationForEvent(eventId);
+        if (registration) {
+          attempt.current = null;
+          setMyRegistration(registration);
+          setNotice("報名已送出");
+        } else {
+          setUnconfirmed(true);
+        }
+      } catch {
+        // Nothing is known: the sign-up may stand. Pressing "sign up"
+        // again is not offered until a read has settled it.
+        setOutcomeUnknown(true);
+      }
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Reads the visitor's registration again after an unknown outcome. */
+  async function handleRecheck() {
+    setBusy(true);
+    try {
+      const registration = await getMyRegistrationForEvent((event as EventRow).id);
+      setOutcomeUnknown(false);
+      if (registration) {
+        attempt.current = null;
+        setMyRegistration(registration);
+        setNotice("報名已送出");
+      } else {
+        setUnconfirmed(true);
+      }
+    } catch {
+      setOutcomeUnknown(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** The roster changed: the count under the title is read again. */
+  function refreshSummary() {
+    if (!slug) return;
+    getPublicEventSummary(slug)
+      .then((summary) => { setPublicSummary(summary); setSummaryUnread(false); })
+      .catch(() => setSummaryUnread(true));
   }
 
   async function handleCancelRegistration() {
@@ -425,7 +528,6 @@ export default function EventPage() {
           </button>
           <div className="event-hero__veil" />
           <div className="event-hero__copy">
-            <p className="eyebrow">朋友邀請</p>
             <h1 id="guest-event-title">{guestInvitation.title}</h1>
             <p>{guestInvitation.summary || "相招來聚會"}</p>
           </div>
@@ -589,12 +691,24 @@ export default function EventPage() {
         <img src={resolveCoverImage(event)} alt="" width="1672" height="941" fetchPriority="high" />
         <div className="event-hero__veil" />
         <div className="event-hero__copy">
-          <p className="eyebrow">
-            {VISIBILITY_LABEL[event.visibility]}
-            {gatheringTypeLabel ? ` · ${gatheringTypeLabel}` : ""}
-          </p>
           <h1 id="event-title">{event.title}</h1>
-          <p>{event.summary || "相招來聚會"}</p>
+          {event.summary && <p>{event.summary}</p>}
+          {publicSummary?.showCapacity && publicSummary.registrationCount !== null && (
+            <p className="event-register__details" aria-label="出席人數">
+              {publicSummary.capacity === null
+                ? <>已有 <strong>{publicSummary.registrationCount}</strong> 人</>
+                : <><strong>{publicSummary.registrationCount} / {publicSummary.capacity}</strong> 人</>}
+            </p>
+          )}
+          {summaryUnread && (
+            <p className="event-register__details" role="status">
+              人數沒有讀到。{" "}
+              <button type="button" className="btn-secondary" onClick={refreshSummary}>重讀人數</button>
+            </p>
+          )}
+          <p className="hint">
+            {[publicSummary?.organizerDisplayName && `${publicSummary.organizerDisplayName} 發起`, VISIBILITY_LABEL[event.visibility], gatheringTypeLabel].filter(Boolean).join("・")}
+          </p>
         </div>
       </section>
 
@@ -603,13 +717,6 @@ export default function EventPage() {
         {error && <div className="banner banner--error" role="alert">{error}</div>}
         {isCancelled && <div className="banner banner--error">此活動已由主辦人取消</div>}
 
-        <nav className="section-rail" aria-label="活動內容導覽">
-          <a href="#event-details">活動資訊</a>
-          {event.description && <a href="#event-description">活動說明</a>}
-          {event.payment_instructions && <a href="#event-payment">收款說明</a>}
-          <a href="#registration-title">報名</a>
-          {isOrganizerAdmin && <a href="#roster-title">誰會來</a>}
-        </nav>
 
         <section id="event-details" className="event-facts" aria-label="活動基本資料">
           <div className="event-fact event-fact--wide">
@@ -646,7 +753,7 @@ export default function EventPage() {
           {event.min_age && (
             <div className="event-fact">
               <span className="event-fact__label">年齡限制</span>
-              <strong>{event.min_age} 歲以上</strong>
+              <strong>{event.min_age} 歲以上（無法線上驗證年齡）</strong>
             </div>
           )}
         </section>
@@ -664,7 +771,6 @@ export default function EventPage() {
 
         {event.description && (
           <section id="event-description" className="event-section">
-            <p className="section-kicker">這場相聚</p>
             <h2>活動說明</h2>
             <div className="event-richtext"><SafeRichText html={event.description} /></div>
           </section>
@@ -672,11 +778,10 @@ export default function EventPage() {
 
         {event.payment_instructions && (
           <section id="event-payment" className="event-section event-section--quiet">
-            <p className="section-kicker">主人家的話</p>
             <h2>收款說明</h2>
             <div className="event-richtext"><SafeRichText html={event.payment_instructions} /></div>
             {/* 主辦人是這段文字的作者，不該看到「檢舉我自己」。 */}
-            {session && !isOrganizerAdmin && !showReportField && (
+            {details === "ready" && session && !isOrganizerAdmin && !showReportField && (
               <button type="button" className="btn-text" onClick={() => setShowReportField(true)}>
                 檢舉這則收款說明
               </button>
@@ -691,48 +796,15 @@ export default function EventPage() {
         )}
 
         <section className="event-register" aria-labelledby="registration-title">
-          <div className="event-section__heading">
-            <div>
-              <p className="section-kicker">一起入席</p>
-              <h2 id="registration-title">報名</h2>
-            </div>
-            {isOrganizerAdmin && <span className="status-pill status-pill--confirmed">這場聚會的主人</span>}
-          </div>
-
-          {publicSummary && (
-            <div className="event-register__details" aria-label="報名說明">
-              {publicSummary.organizerDisplayName && <p>由 {publicSummary.organizerDisplayName} 發起</p>}
-              {publicSummary.showCapacity && publicSummary.registrationCount !== null && (
-                <p>已報名 {publicSummary.registrationCount} / {publicSummary.capacity}</p>
-              )}
-              {isGuestInvitation ? (
-                <>
-                  <p>不用註冊，直接用這個網址回覆出席狀態</p>
-                  <p>回到同一個網址，就能查看或修改自己的回覆。</p>
-                </>
-              ) : (
-                <>
-                  <p>用 LINE 登入即可，免密碼，約 30 秒</p>
-                  <p>
-                    報名後可回到本頁查看或取消（也可以從
-                    <Link to="/me/registrations" className="event-register__link">我的報名</Link>進入）。
-                  </p>
-                </>
-              )}
-            </div>
-          )}
-
-          {session && isOrganizerAdmin && (
-            <div className="banner banner--info event-admin-note">
-              這是你邀請大家相見的聚會。
-              {!isCancelled && (
+          <h2 id="registration-title">報名</h2>
+          {session && isOrganizerAdmin && !isCancelled && (
+            <div className="actions">
                 <>
                   <button type="button" className="btn-secondary" onClick={() => setShowInlineEditor((previous) => !previous)}>
                     {showInlineEditor ? "關閉編輯" : "編輯聚會"}
                   </button>
                   <button type="button" className="btn-text" onClick={handleCancelEvent} disabled={busy}>取消整場活動</button>
                 </>
-              )}
             </div>
           )}
 
@@ -740,7 +812,19 @@ export default function EventPage() {
             <PrivateEventInlineEditor event={event} onSaved={handleInlineEventSaved} onCancel={() => setShowInlineEditor(false)} />
           )}
 
-          {myRegistration ? (
+          {details === "reading" ? (
+            <p role="status">正在讀取報名狀態</p>
+          ) : details === "failed" ? (
+            <>
+              <div className="banner banner--error" role="alert">報名狀態沒有讀到。</div>
+              <button type="button" className="btn-secondary" onClick={() => load()}>再讀一次</button>
+            </>
+          ) : outcomeUnknown ? (
+            <>
+              <div className="banner banner--error" role="alert">連線中斷，還不知道報名有沒有成立。</div>
+              <button type="button" className="btn-secondary" onClick={handleRecheck} disabled={busy}>{busy ? "查詢中" : "重查"}</button>
+            </>
+          ) : myRegistration ? (
             <div className="stack">
               <span className={`status-pill ${myRegistration.status === "confirmed" ? "status-pill--confirmed" : ""}`}>
                 {REGISTRATION_STATUS_LABEL[myRegistration.status]}
@@ -760,64 +844,33 @@ export default function EventPage() {
               {session && fields.length > 0 && (
                 <div className="stack--tight">
                   <h3>報名資料</h3>
-                  <p className="hint">留下這場聚會想知道的事；標示「必填」的欄位不能留白。</p>
                   {fields.map((field) => (
                     <EventFieldInput key={field.id} field={field} value={answers[field.field_key]} onChange={(value) => setAnswers((previous) => ({ ...previous, [field.field_key]: value }))} />
                   ))}
                 </div>
               )}
+              {unconfirmed && <div className="banner banner--error" role="alert">{SIGN_UP_UNCONFIRMED}</div>}
               <button type="submit" className="btn-primary event-register__cta" disabled={busy}>{busy ? "送出中…" : session ? "我要報名" : "登入後報名"}</button>
             </form>
           ) : <p className="hint">目前未開放報名</p>}
         </section>
 
-        <section className="event-contact" aria-labelledby="event-contact-title">
-          <div>
-            <p className="section-kicker">需要確認細節？</p>
-            <h2 id="event-contact-title">聯絡主辦人</h2>
-            {publicSummary?.organizerDisplayName && (
-              <p className="event-contact__organizer">這場活動由 {publicSummary.organizerDisplayName} 發起。</p>
-            )}
-            <p>
-              主辦人若有留下聯絡方式，會放在活動說明或收款說明裡；若頁面沒有提供，
-              可以聯絡聚場台灣並註明活動名稱，我們會協助確認活動資訊。
-            </p>
-          </div>
-          <a className="btn-secondary" href={`/contact/?event=${encodeURIComponent(event.slug)}`}>
-            聯絡聚場台灣
-          </a>
-        </section>
+        <a href={`/contact/?event=${encodeURIComponent(event.slug)}`}>聯絡聚場台灣</a>
 
         {session && isOrganizerAdmin && (
           <section id="roster-title" className="event-section roster-section">
-            <p className="section-kicker">這張桌子，誰會來</p>
-            <h2>一起來的人</h2>
+            <h2>名單</h2>
             {event.visibility === "private" && event.invite_only && (
               <>
                 <h3>共用邀請回覆</h3>
                 <InvitationManager eventId={event.id} slug={event.slug} capacity={event.capacity} />
               </>
             )}
-            <RosterManager eventId={event.id} capacity={event.capacity} />
+            <RosterManager eventId={event.id} capacity={event.capacity} onChanged={refreshSummary} />
           </section>
         )}
       </div>
 
-      {/* 底部只留一個動作。原本的「分享活動」與上方分享區重複，而「我要報名」
-          其實只是錨點，按下去只會捲到頁尾再出現另一顆按鈕——未登入時直接送去登入。 */}
-      <div className="mobile-action-dock" aria-label="活動快捷操作">
-        {isOrganizerAdmin ? (
-          <a href="#roster-title" className="btn-primary">看誰報名了</a>
-        ) : isGuestInvitation ? (
-          <a href="#registration-title" className="btn-primary">回覆出席狀態</a>
-        ) : session ? (
-          <a href="#registration-title" className="btn-primary">我要報名</a>
-        ) : (
-          <Link to={`/auth?redirect=${encodeURIComponent(`/e/${event.slug}`)}`} className="btn-primary">
-            我要報名
-          </Link>
-        )}
-      </div>
     </div>
   );
 }

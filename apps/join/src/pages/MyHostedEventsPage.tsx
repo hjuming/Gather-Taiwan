@@ -4,7 +4,9 @@ import {
   cancelEvent,
   deleteEventPermanently,
   duplicateEvent,
+  getHeadcounts,
   getMyHostedEvents,
+  type Headcount,
   updateEventCover,
 } from "../lib/api";
 import { copyEventCover } from "../lib/event-covers";
@@ -53,11 +55,15 @@ export default function MyHostedEventsPage() {
   const [deletingEventId, setDeletingEventId] = useState<string | null>(null);
   const [repeatingEventId, setRepeatingEventId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [counts, setCounts] = useState<Map<string, Headcount>>(new Map());
 
   async function load() {
     setError(null);
     try {
-      setEvents(await getMyHostedEvents());
+      const hosted = await getMyHostedEvents();
+      setEvents(hosted);
+      // The numbers are an extra: without them the list still works.
+      setCounts(await getHeadcounts(hosted.map((event) => event.id)).catch(() => new Map()));
     } catch (err) {
       setError(err instanceof Error ? err.message : "讀取活動失敗");
     }
@@ -160,25 +166,15 @@ export default function MyHostedEventsPage() {
 
   return (
     <div className="page page--wide">
-      <p className="eyebrow">我發起的聚會</p>
-      <h1>把每一場相聚，留在手邊</h1>
-      <p className="page-lede">從這裡回到你邀請大家相見的地方，看看誰會來，也把最新消息送回群組。</p>
+      <h1>我發起的聚會</h1>
 
       {error && <div className="banner banner--error" role="alert">{error}</div>}
       {notice && <div className="banner" role="status">{notice}</div>}
 
       {events.length === 0 ? (
-        <div className="card hosted-events-empty">
-          <h2>還沒有發起聚會</h2>
-          <p>建立第一場聚會後，之後都會在這裡找到。</p>
-          <Link to="/events/new" className="btn-primary">發起一場聚會</Link>
-        </div>
+        <Link to="/events/new" className="btn-primary">發起一場聚會</Link>
       ) : (
         <>
-          <div className="hosted-overview" aria-label="聚會總覽">
-            <span><strong>{events.length}</strong> 場聚會</span>
-            <span><strong>{filterItems[1].count}</strong> 場等著見面</span>
-          </div>
           <div className="scroll-tabs" role="tablist" aria-label="活動篩選">
             {filterItems.map((item) => (
               <button
@@ -198,22 +194,26 @@ export default function MyHostedEventsPage() {
           {visibleEvents.map((event) => (
             <article key={event.id} className="card hosted-event-card">
               <div className="hosted-event-card__heading">
-                <div>
-                  <span className={`status-pill ${event.status === "published" ? "status-pill--confirmed" : "status-pill--muted"}`}>
-                    {STATUS_LABEL[event.status]}
-                  </span>
-                  <h2>{event.title}</h2>
-                </div>
-                <span className="hosted-event-card__visibility">{event.visibility === "public" ? "公開活動" : event.visibility === "unlisted" ? "不公開列表" : "私密活動"}</span>
+                <h2><Link to={`/e/${event.slug}`}>{event.title}</Link></h2>
+                {counts.has(event.id) && (
+                  <strong aria-label="出席人數">
+                    {counts.get(event.id)!.going}{event.capacity ? ` / ${event.capacity}` : ""} 人
+                  </strong>
+                )}
               </div>
-              <div className="hosted-event-card__facts">
-                <span><strong>時間</strong>{formatEventDate(event)}</span>
-                <span><strong>地點</strong>{event.location_name || "尚未提供"}</span>
-                <span><strong>人數</strong>{event.capacity ? `${event.capacity} 人` : "不限人數"}</span>
-              </div>
-              {/* 聚會頁本身就是主辦人的編輯入口；不用再開另一個管理頁。 */}
+              <p className="hosted-event-card__facts">
+                {[
+                  event.status === "published" ? null : STATUS_LABEL[event.status],
+                  formatEventDate(event),
+                  event.location_name,
+                  // Seats held but not yet attendance: offered, or waiting on the host.
+                  counts.has(event.id) && counts.get(event.id)!.held > counts.get(event.id)!.going
+                    ? `保留中 ${counts.get(event.id)!.held - counts.get(event.id)!.going}`
+                    : null,
+                  counts.get(event.id)?.waitlisted ? `候補 ${counts.get(event.id)!.waitlisted}` : null,
+                ].filter(Boolean).join("・")}
+              </p>
               <div className="actions hosted-event-card__actions">
-                <Link to={`/e/${event.slug}`} className="btn-primary">打開聚會頁</Link>
                 {isRepeatableEvent(event) && (
                   <button
                     type="button"

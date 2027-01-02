@@ -169,3 +169,78 @@ organizer 或 event 留在雲端。正式「免費、公開、不限額」預設
 - 每個可獨立驗收的 Gate 完成後，只 stage allowlist，提交後立即 push。
 - 不 stage `.vscode/`、`.wrangler/`、`asset-risk-archive/` 或與 app Gate 無關的網站圖片。
 - build PASS 不等於 CI／staging／production PASS；要分層記錄。
+
+## 2026-12-28 接在正式分支之後的資料庫修正（**未套用到雲端**）
+
+這四支接在 `20260824130743` 之後，全部 forward-only，不改任何既有資料列：
+
+| migration | 用途 |
+| --- | --- |
+| `20261228010000_event_fields_host_write_grant.sql` | 主辦新增報名問題時會撞上「permission denied for function」；補上名稱檢查函式的執行權限。 |
+| `20261228020000_register_for_event_answers.sql` | 帶答案的報名自 `20260805240000` 起一律 42702 失敗；改寫答案區塊，判定方式與表單一致（空白、必填、型別、選項）。其餘沿用 `20260814175513`。 |
+| `20261228030000_manual_waitlist_seat_held_for_host.sql` | 業主 2026-12-28 裁定：無帳號候補遞補時「先留位給主辦確認」，不自動算出席；新增 `organizer_release_manual_hold()` 專用釋出。主辦自己加入或改成已確認的名單，結果不變。 |
+| `20261228040000_event_headcounts.sql` | `event_headcounts()`：只回傳人數，供清單一次查多場；計算方式與 `event_capacity_usage()` 一致（含回覆出席的受邀者）。 |
+
+本機驗證（任一 PostgreSQL 16，不需要 Supabase）：
+
+```sh
+psql -f scripts/local-postgres-shim.sql
+for f in supabase/migrations/*.sql; do psql -v ON_ERROR_STOP=1 -f "$f"; done
+for f in verify-event-headcounts verify-review-fixes verify-answers-and-offers \
+         verify-answer-edge-cases verify-manual-removal-promotion verify-manual-seat-lifecycle; do
+  psql -f scripts/$f.sql
+done
+bash scripts/verify-seat-race.sh   # 會寫入再刪除，不可對正式庫執行
+```
+
+`scripts/verify-manual-roster-capacity.mjs` 會在交易內重新套用 `20260815060000`，因此它驗的是
+那一支 migration 當時的行為（無帳號候補直接確認），不是套用 `20261228030000` 之後的最終狀態。
+最終狀態以 `verify-manual-removal-promotion.sql` 與 `verify-manual-seat-lifecycle.sql` 為準。
+
+## 2026-12-30 複驗退修（未套用到雲端）
+
+接在 20261228 的四支之後，再新增兩支 forward-only migration，都只新增或替換函式，不改既有資料：
+
+| 檔案 | 用途 |
+| --- | --- |
+| `20261230010000_event_headcounts_by_pool.sql` | `event_headcounts` 依名額類別與合池時點計算逾期邀請，清理（sweep）前後數字一致 |
+| `20261230020000_manual_add_once.sql` | `organizer_add_manual_participant_once`：同一次代填請求只建一筆；不同請求可同名 |
+
+人數的定義，全站一致：
+
+- **出席（going）**：已確認的席位，加上回覆出席且未撤銷的受邀者。
+- **佔用（held）**：出席，加上邀請中與等主辦確認的保留席。
+- **候補（waitlisted）**：另列，不算出席也不算佔用。
+
+聚會頁標題下、「我發起的聚會」與 Worker 的 `event-summary` 都顯示出席；名單另外列出佔用與候補。
+
+檢查腳本：`scripts/verify-manual-add-once.sql`（13 項）；`verify-manual-removal-promotion.sql` 增加分池與合池前後對照（共 34 項）；`verify-manual-seat-lifecycle.sql` 不再需要 `session_replication_role`（共 30 項）；`verify-seat-race.sh` 只容許預期的拒絕，並涵蓋同一筆代填同時送四次。
+
+瀏覽器測試：`pnpm build && pnpm e2e`，35 則，資料庫為模擬。
+
+## 2027-01-01 第三輪退修 R7（未套用到雲端）
+
+再新增三支 forward-only migration，不改既有資料：
+
+| 檔案 | 用途 |
+| --- | --- |
+| `20270101010000_new_gatherings_show_headcount.sql` | `events.roster_show_capacity` 的預設值改為 true，只影響之後新建的聚會 |
+| `20270101020000_invitation_attendance_count.sql` | 邀請頁兩支函式的 `attending_count` 改為出席數（已確認席位加出席受邀者）；滿額判斷仍用佔用數 |
+| `20270101030000_register_counts_every_occupied_seat.sql` | `register_for_event` 在單一名額池時以總佔用數判斷是否額滿 |
+
+建立與編輯頁有「顯示人數」開關，預設開。不限人數的聚會顯示「已有 N 人」。
+
+既有聚會的 `roster_show_capacity` 不會被這些 migration 改動：原本沒有顯示人數的聚會維持不顯示，主辦可到編輯頁自行打開。
+
+檢查腳本：`scripts/verify-attendance-and-capacity.sql`（15 項）。瀏覽器測試共 39 則。
+
+## 2027-01-02 第四輪退修 R8（未套用到雲端）
+
+| 檔案 | 用途 |
+| --- | --- |
+| `20270102010000_public_gatherings_show_headcount.sql` | 資料 migration：既有 `visibility = 'public'` 的聚會打開顯示人數（業主 2027-01-01 裁定）。只有一句 update，重跑 0 筆。**必須在新畫面部署前套用** |
+| `20270102020000_event_public_summary.sql` | `event_public_summary(slug)`：`/app/api/event-summary` 回傳的四個值，匿名可呼叫 |
+
+`/app/api/event-summary` 不再使用 service role key：Worker 以 publishable key（只放 `apikey`）呼叫上面的函式。不存在、私密或未發布的代號回 404；主辦關閉人數時不回人數；資料庫讀取失敗回 502，聚會頁會顯示「人數沒有讀到」與「重讀人數」。
+
+檢查腳本：`scripts/verify-event-public-summary.sql`（17 項，以匿名身分讀取，並直接執行資料 migration 檔兩次）。

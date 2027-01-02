@@ -50,18 +50,11 @@ export default function GatheringTypeField({
             </option>
           ))}
         </select>
-        <span className="hint">{type.hint}</span>
       </div>
 
       <fieldset className="fieldset-reset cover-picker">
         <legend>代表圖</legend>
-        <p className="hint cover-picker__hint">
-          {coverFile
-            ? `已選擇「${coverFile.name}」，儲存後會公開載入這張圖。`
-            : coverImageUrl
-            ? "已自選代表圖，換聚會類型不會改動它。"
-            : `目前使用「${type.label}」的預設圖，也可以自己換一張。`}
-        </p>
+        {coverFile && <p className="hint cover-picker__hint">已選擇「{coverFile.name}」</p>}
         <div className="cover-picker__grid">
           {COVER_IMAGE_CHOICES.map((choice) => {
             const selected = activeCover === choice.url;
@@ -101,7 +94,7 @@ export default function GatheringTypeField({
             onChange={(event) => onCoverFileChange(event.target.files?.[0] ?? null)}
           />
           <p className="hint cover-upload__warning">
-            圖片會以公開網址載入；請勿上傳私人照片、聯絡資訊或不希望公開的內容。限 JPG、PNG、WebP，5 MB 以內。
+            圖片會公開。JPG、PNG、WebP，5 MB 以內。
           </p>
         </div>
       </fieldset>

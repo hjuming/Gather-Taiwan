@@ -58,6 +58,53 @@ jobs:
           name: gather-join-release-provenance-${{ github.run_id }}
           path: apps/join/.reports/release-baseline-provenance.json
           if-no-files-found: warn
+  database:
+    name: Every migration on plain PostgreSQL 16, then the seat and answer checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/join
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Apply every migration to a plain PostgreSQL
+        run: |
+          psql -q -v ON_ERROR_STOP=1 -f scripts/local-postgres-shim.sql
+          for f in supabase/migrations/*.sql; do psql -q -v ON_ERROR_STOP=1 -f "$f"; done
+      - name: Verify attendance counts and who may see them
+        run: psql -f scripts/verify-event-headcounts.sql
+      - name: Verify sign-up answers, host roles, held seats and revoked invites
+        run: psql -f scripts/verify-review-fixes.sql
+      - name: Verify answer rules, key replay after cancelling, and offers that have run out
+        run: psql -f scripts/verify-answers-and-offers.sql
+      - name: Verify choice questions without usable options and what counts as blank
+        run: psql -f scripts/verify-answer-edge-cases.sql
+      - name: Verify a freed seat goes to the same pool's waitlist and is held for a manual entry
+        run: psql -f scripts/verify-manual-removal-promotion.sql
+      - name: Verify manual entries through gathering cancellation, edit-cancel and guarded release
+        run: psql -f scripts/verify-manual-seat-lifecycle.sql
+      - name: The same manual add sent again makes one entry
+        run: psql -f scripts/verify-manual-add-once.sql
+      - name: Attendance is one number everywhere, and a full gathering stays full
+        run: psql -f scripts/verify-attendance-and-capacity.sql
+      - name: The summary under the title is readable signed out; public gatherings show their count
+        run: psql -f scripts/verify-event-public-summary.sql
+      - name: Verify seats stay consistent under concurrent sign-ups and cancellations
+        run: bash scripts/verify-seat-race.sh
   local-supabase:
     name: Isolated local Supabase runtime gate (separate evidence tier)
     runs-on: ubuntu-latest
